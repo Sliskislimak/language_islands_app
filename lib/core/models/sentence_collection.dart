@@ -14,6 +14,7 @@ class SentenceCollection {
     this.targetLanguage,
     this.remoteSourceUrl,
     this.lastSyncedAt,
+    this.warmupAudioPath,
   });
 
   final String id;
@@ -26,6 +27,7 @@ class SentenceCollection {
   final String? targetLanguage;
   final String? remoteSourceUrl;
   final DateTime? lastSyncedAt;
+  final String? warmupAudioPath;
 
   String get effectiveTargetLanguage =>
       (targetLanguage != null && targetLanguage!.trim().isNotEmpty)
@@ -52,6 +54,8 @@ class SentenceCollection {
     bool clearRemoteSourceUrl = false,
     DateTime? lastSyncedAt,
     bool clearLastSyncedAt = false,
+    String? warmupAudioPath,
+    bool clearWarmupAudioPath = false,
   }) {
     return SentenceCollection(
       id: id ?? this.id,
@@ -72,6 +76,9 @@ class SentenceCollection {
       lastSyncedAt: clearLastSyncedAt
           ? null
           : (lastSyncedAt ?? this.lastSyncedAt),
+      warmupAudioPath: clearWarmupAudioPath
+          ? null
+          : (warmupAudioPath ?? this.warmupAudioPath),
     );
   }
 
@@ -133,6 +140,7 @@ class SentenceCollection {
       translationLanguage: rawTranslation,
       remoteSourceUrl: rawRemoteUrl,
       lastSyncedAt: parsedSync,
+      warmupAudioPath: _optionalString(map['warmupAudioPath']),
       sentences: [
         for (final item in rawSentences)
           if (item is Map<String, dynamic>)
@@ -167,6 +175,9 @@ class SentenceCollection {
     }
     if (lastSyncedAt != null) {
       map['lastSyncedAt'] = lastSyncedAt!.toIso8601String();
+    }
+    if (warmupAudioPath != null && warmupAudioPath!.trim().isNotEmpty) {
+      map['warmupAudioPath'] = warmupAudioPath!.trim();
     }
     return map;
   }

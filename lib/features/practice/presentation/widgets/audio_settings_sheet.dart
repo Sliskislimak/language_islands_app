@@ -726,7 +726,7 @@ class _TranslationLanguageSelector extends ConsumerWidget {
   }
 }
 
-class _TargetLanguageSelector extends StatelessWidget {
+class _TargetLanguageSelector extends ConsumerWidget {
   const _TargetLanguageSelector({
     required this.currentTargetCode,
     required this.onChanged,
@@ -736,13 +736,16 @@ class _TargetLanguageSelector extends StatelessWidget {
   final ValueChanged<String> onChanged;
 
   @override
-  Widget build(BuildContext context) {
-    final targets = [
-      AppLanguage.japanese,
-      AppLanguage.polish,
-      AppLanguage.english,
-      AppLanguage.russian,
-    ];
+  Widget build(BuildContext context, WidgetRef ref) {
+    final unlocked = ref.watch(unlockedLanguagesProvider);
+    final targets = unlocked.isNotEmpty
+        ? unlocked
+        : [
+            AppLanguage.japanese,
+            AppLanguage.polish,
+            AppLanguage.english,
+            AppLanguage.russian,
+          ];
 
     return Wrap(
       spacing: 8,

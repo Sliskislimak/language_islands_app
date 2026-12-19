@@ -24,13 +24,16 @@ class EdgeTtsClient {
   static Future<Uint8List> synthesize({
     required String text,
     required String voice,
+    String? locale,
     String rate = '+0%',
     String pitch = '+0Hz',
     String volume = '+0%',
   }) async {
+    final effectiveLocale = _resolveLocale(voice, locale);
     return _synthesizeWithRetry(
       text: text,
       voice: voice,
+      locale: effectiveLocale,
       rate: rate,
       pitch: pitch,
       volume: volume,
@@ -38,9 +41,20 @@ class EdgeTtsClient {
     );
   }
 
+  static String _resolveLocale(String voice, String? locale) {
+    final trimmed = locale?.trim();
+    if (trimmed != null && trimmed.isNotEmpty) return trimmed;
+    final parts = voice.split('-');
+    if (parts.length >= 2 && parts[0].length == 2 && parts[1].length == 2) {
+      return '${parts[0]}-${parts[1]}';
+    }
+    return 'en-US';
+  }
+
   static Future<Uint8List> _synthesizeWithRetry({
     required String text,
     required String voice,
+    required String locale,
     required String rate,
     required String pitch,
     required String volume,
@@ -50,6 +64,7 @@ class EdgeTtsClient {
       return await _performSynthesis(
         text: text,
         voice: voice,
+        locale: locale,
         rate: rate,
         pitch: pitch,
         volume: volume,
@@ -61,6 +76,7 @@ class EdgeTtsClient {
         return _synthesizeWithRetry(
           text: text,
           voice: voice,
+          locale: locale,
           rate: rate,
           pitch: pitch,
           volume: volume,
@@ -92,6 +108,7 @@ class EdgeTtsClient {
   static Future<Uint8List> _performSynthesis({
     required String text,
     required String voice,
+    required String locale,
     required String rate,
     required String pitch,
     required String volume,
@@ -138,7 +155,7 @@ class EdgeTtsClient {
     ws.add(configMsg);
 
     final ssml = '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" '
-        'xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="en-US">\r\n'
+        'xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="$locale">\r\n'
         '<voice name="$voice">\r\n'
         '<prosody pitch="$pitch" rate="$rate" volume="$volume">\r\n'
         '${_escapeXml(text)}\r\n'

@@ -16,6 +16,8 @@ class Sentence {
     this.totalReps = 0,
     this.notes,
     this.emojis = const [],
+    this.isNativeAudio = false,
+    this.audioSourceLabel,
   });
 
   final String id;
@@ -32,12 +34,17 @@ class Sentence {
   final int totalReps;
   final String? notes;
   final List<String> emojis;
+  final bool isNativeAudio;
+  final String? audioSourceLabel;
 
   bool get hasNotes => notes != null && notes!.trim().isNotEmpty;
 
   bool get hasCustomTargetAudio =>
+      isNativeAudio ||
       (targetAudioBase64 != null && targetAudioBase64!.isNotEmpty) ||
-      (targetAudioPath != null && targetAudioPath!.contains('user_recordings'));
+      (targetAudioPath != null &&
+          (targetAudioPath!.contains('user_recordings') ||
+              targetAudioPath!.contains('accent_clips')));
 
   bool get hasCustomTranslationAudio =>
       (translationAudioBase64 != null && translationAudioBase64!.isNotEmpty) ||
@@ -78,6 +85,9 @@ class Sentence {
     bool clearNotes = false,
     List<String>? emojis,
     bool clearEmojis = false,
+    bool? isNativeAudio,
+    String? audioSourceLabel,
+    bool clearAudioSourceLabel = false,
   }) {
     return Sentence(
       id: id ?? this.id,
@@ -104,6 +114,10 @@ class Sentence {
       totalReps: totalReps ?? this.totalReps,
       notes: clearNotes ? null : (notes ?? this.notes),
       emojis: clearEmojis ? const [] : (emojis ?? this.emojis),
+      isNativeAudio: isNativeAudio ?? this.isNativeAudio,
+      audioSourceLabel: clearAudioSourceLabel
+          ? null
+          : (audioSourceLabel ?? this.audioSourceLabel),
     );
   }
 
@@ -156,6 +170,8 @@ class Sentence {
       emojis: _parseEmojis(
         map['emojis'] ?? map['emoji'] ?? map['visualCues'] ?? map['icons'],
       ),
+      isNativeAudio: map['isNativeAudio'] == true,
+      audioSourceLabel: _optionalString(map['audioSourceLabel']),
     );
   }
 
@@ -184,6 +200,12 @@ class Sentence {
     }
     if (emojis.isNotEmpty) {
       map['emojis'] = emojis;
+    }
+    if (isNativeAudio) {
+      map['isNativeAudio'] = true;
+    }
+    if (audioSourceLabel != null && audioSourceLabel!.trim().isNotEmpty) {
+      map['audioSourceLabel'] = audioSourceLabel!.trim();
     }
     return map;
   }
@@ -253,7 +275,9 @@ class Sentence {
           speakingScore == other.speakingScore &&
           totalReps == other.totalReps &&
           notes == other.notes &&
-          _listEquals(emojis, other.emojis);
+          _listEquals(emojis, other.emojis) &&
+          isNativeAudio == other.isNativeAudio &&
+          audioSourceLabel == other.audioSourceLabel;
 
   @override
   int get hashCode => Object.hash(
@@ -271,6 +295,8 @@ class Sentence {
         totalReps,
         notes,
         Object.hashAll(emojis),
+        isNativeAudio,
+        audioSourceLabel,
       );
 
   static bool _listEquals(List<String> a, List<String> b) {

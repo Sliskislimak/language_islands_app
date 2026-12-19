@@ -6,6 +6,7 @@ import 'package:language_islands_app/core/models/sentence.dart';
 import 'package:language_islands_app/core/models/sentence_collection.dart';
 import 'package:language_islands_app/core/theme/app_theme.dart';
 import 'package:language_islands_app/features/collections/presentation/edit_collection_json_dialog.dart';
+import 'package:language_islands_app/features/collections/presentation/prefetch_audio_dialog.dart';
 import 'package:language_islands_app/features/collections/presentation/sentence_edit_dialog.dart';
 import 'package:language_islands_app/features/collections/providers/collections_controller.dart';
 import 'package:language_islands_app/features/practice/presentation/practice_session_screen.dart';
@@ -309,7 +310,9 @@ class _ManageCollectionScreenState
             icon: const Icon(Icons.more_vert_rounded),
             color: AppTheme.surfaceElevated,
             onSelected: (value) async {
-              if (value == 'add') {
+              if (value == 'prefetchAudio') {
+                await showPrefetchAudioDialog(context, collection);
+              } else if (value == 'add') {
                 _openAddSentenceDialog(collection);
               } else if (value == 'editJson') {
                 final deleted = await showDialog<bool>(
@@ -342,6 +345,20 @@ class _ManageCollectionScreenState
               }
             },
             itemBuilder: (context) => [
+              const PopupMenuItem(
+                value: 'prefetchAudio',
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.download_for_offline_outlined,
+                      size: 20,
+                      color: AppTheme.greenMatcha,
+                    ),
+                    SizedBox(width: 10),
+                    Text('Pobierz całe audio offline'),
+                  ],
+                ),
+              ),
               const PopupMenuItem(
                 value: 'add',
                 child: Row(

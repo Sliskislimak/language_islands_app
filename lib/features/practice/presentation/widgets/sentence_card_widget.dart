@@ -202,6 +202,8 @@ class _SentenceCardWidgetState extends State<SentenceCardWidget> {
                 score: _displayScore,
                 hasNotes: widget.sentence.hasNotes,
                 hasCustomVoice: widget.sentence.hasCustomTargetAudio,
+                isNativeAudio: widget.sentence.isNativeAudio,
+                audioSourceLabel: widget.sentence.audioSourceLabel,
                 onPlayAudio: widget.onPlayAudio,
                 onRate: widget.onRate,
                 onCopyAll: () => _copyToClipboard(
@@ -285,6 +287,8 @@ class _ToolbarRow extends StatelessWidget {
     required this.score,
     required this.hasNotes,
     this.hasCustomVoice = false,
+    this.isNativeAudio = false,
+    this.audioSourceLabel,
     required this.onPlayAudio,
     required this.onRate,
     required this.onCopyAll,
@@ -298,6 +302,8 @@ class _ToolbarRow extends StatelessWidget {
   final int score;
   final bool hasNotes;
   final bool hasCustomVoice;
+  final bool isNativeAudio;
+  final String? audioSourceLabel;
   final VoidCallback onPlayAudio;
   final ValueChanged<int> onRate;
   final VoidCallback onCopyAll;
@@ -308,8 +314,14 @@ class _ToolbarRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final partnerVoiceLabel =
-        targetLanguageCode == 'ja' ? 'Koharu' : 'Głos native';
+    final trimmedSourceLabel = audioSourceLabel?.trim();
+    final hasSourceLabel =
+        isNativeAudio && trimmedSourceLabel != null && trimmedSourceLabel.isNotEmpty;
+    final partnerVoiceLabel = hasSourceLabel
+        ? trimmedSourceLabel
+        : (isNativeAudio
+            ? 'Native'
+            : (targetLanguageCode == 'ja' ? 'Koharu' : 'Głos native'));
 
     return Row(
       children: [
@@ -959,7 +971,7 @@ class JapaneseReadingColumn extends StatelessWidget {
               fontWeight: FontWeight.w500,
               height: 1.35,
             ),
-            copyMessage: 'Skopiowano katakanę',
+            copyMessage: 'Skopiowano wymowę',
           ),
         );
     }
@@ -1015,11 +1027,15 @@ class JapaneseReadingColumn extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  sentence.hasCustomTargetAudio
-                      ? (targetLangName == 'Japoński'
-                          ? '🎙️ Koharu (Głos lektora)'
-                          : '🎙️ Głos native speakera')
-                      : '$targetLangName (Audio docelowe)',
+                  sentence.isNativeAudio &&
+                          sentence.audioSourceLabel != null &&
+                          sentence.audioSourceLabel!.trim().isNotEmpty
+                      ? '🎙️ ${sentence.audioSourceLabel!.trim()}'
+                      : sentence.hasCustomTargetAudio
+                          ? (targetLangName == 'Japoński'
+                              ? '🎙️ Koharu (Głos lektora)'
+                              : '🎙️ Głos native speakera')
+                          : '$targetLangName (Audio docelowe)',
                   style: const TextStyle(
                     color: AppTheme.sakuraPrimary,
                     fontSize: 11,

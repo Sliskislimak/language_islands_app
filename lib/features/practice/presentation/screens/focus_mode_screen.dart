@@ -311,6 +311,7 @@ class _FocusModeScreenState extends ConsumerState<FocusModeScreen> {
                         onShadowingReveal: () => _shadowingReveal(sentence),
                         onRecallReveal: _onRevealOrPlay,
                         activeAudioChannel: session.activeAudioChannel,
+                        targetLanguageCode: session.targetLanguage,
                       ),
                     ),
                   ),
@@ -482,6 +483,7 @@ class _FocusCardContent extends StatelessWidget {
     required this.onShadowingReveal,
     required this.onRecallReveal,
     this.activeAudioChannel = ActiveAudioChannel.none,
+    this.targetLanguageCode,
   });
 
   final Sentence sentence;
@@ -490,6 +492,7 @@ class _FocusCardContent extends StatelessWidget {
   final VoidCallback onShadowingReveal;
   final VoidCallback onRecallReveal;
   final ActiveAudioChannel activeAudioChannel;
+  final String? targetLanguageCode;
 
   @override
   Widget build(BuildContext context) {
@@ -579,6 +582,7 @@ class _FocusCardContent extends StatelessWidget {
             showSource: true,
             enableCopy: false,
             activeAudioChannel: activeAudioChannel,
+            targetLanguageCode: targetLanguageCode,
           ),
           if (sentence.visualEmojis.isNotEmpty) ...[
             const SizedBox(height: 24),
@@ -602,6 +606,7 @@ class _FocusCardContent extends StatelessWidget {
           showSource: isRevealed,
           enableCopy: false,
           activeAudioChannel: activeAudioChannel,
+          targetLanguageCode: targetLanguageCode,
         ),
         if (!isRevealed) ...[
           const SizedBox(height: 28),

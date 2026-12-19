@@ -1,0 +1,287 @@
+name: Deploy iOS to TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_number:
+        description: 'Opcjonalny numer buildu TestFlight (puste = github.run_number)'
+        required: false
+        default: ''
+        type: string
+      bundle_id:
+        description: 'Opcjonalny Bundle ID override (puste = odczyt z profilu provisioning)'
+        required: false
+        default: ''
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Domyślny Bundle ID z ios/Runner.xcodeproj/project.pbxproj — nadpisywany automatycznie
+  # wartością z profilu .mobileprovision lub parametrem workflow_dispatch `bundle_id`.
+  DEFAULT_BUNDLE_ID: com.twojadomena.languageIslandsApp
+
+jobs:
+  deploy:
+    name: Build, Sign & Upload to TestFlight
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install Dependencies
+        run: flutter pub get
+
+      - name: Run Static Analysis
+        run: flutter analyze
+
+      - name: Run Unit & Widget Tests
+        run: flutter test --reporter=compact
+
+      - name: Validate Secrets & Import Apple Signing Identity
+        env:
+          APPLE_DIST_CERT_BASE64: ${{ secrets.APPLE_DIST_CERT_BASE64 }}
+          APPLE_DIST_CERT_PASSWORD: ${{ secrets.APPLE_DIST_CERT_PASSWORD }}
+          APPLE_PROVISION_PROFILE_BASE64: ${{ secrets.APPLE_PROVISION_PROFILE_BASE64 }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          ASC_API_KEY_BASE64: ${{ secrets.ASC_API_KEY_BASE64 }}
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+          INPUT_BUNDLE_ID: ${{ inputs.bundle_id }}
+        run: |
+          set -euo pipefail
+
+          for var_name in APPLE_DIST_CERT_BASE64 APPLE_PROVISION_PROFILE_BASE64 ASC_API_KEY_ID ASC_API_ISSUER_ID ASC_API_KEY_BASE64; do
+            if [ -z "${!var_name:-}" ]; then
+              echo "::error::Brak wymaganego sekretu GitHub Actions: $var_name"
+              exit 1
+            fi
+          done
+
+          CERT_PATH="$RUNNER_TEMP/dist_cert.p12"
+          PROFILE_PATH="$RUNNER_TEMP/appstore.mobileprovision"
+          PROFILE_PLIST="$RUNNER_TEMP/profile.plist"
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+          KEYCHAIN_PASS="$(uuidgen)"
+
+          printf '%s' "$APPLE_DIST_CERT_BASE64" | tr -d '\r\n' | base64 --decode > "$CERT_PATH"
+          printf '%s' "$APPLE_PROVISION_PROFILE_BASE64" | tr -d '\r\n' | base64 --decode > "$PROFILE_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+
+          security import "$CERT_PATH" \
+            -P "${APPLE_DIST_CERT_PASSWORD:-}" \
+            -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+
+          # Zachowaj dotychczasową listę pęków kluczy + dodaj tymczasowy na początek.
+          EXISTING_KEYCHAINS=$(security list-keychains -d user | tr -d '"' | tr '\n' ' ')
+          # shellcheck disable=SC2086
+          security list-keychains -d user -s "$KEYCHAIN_PATH" $EXISTING_KEYCHAINS
+          security default-keychain -d user -s "$KEYCHAIN_PATH"
+
+          security cms -D -i "$PROFILE_PATH" > "$PROFILE_PLIST"
+          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$PROFILE_PLIST")
+          PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' "$PROFILE_PLIST")
+          TEAM_ID=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$PROFILE_PLIST")
+          APP_ID=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$PROFILE_PLIST")
+          EXTRACTED_BUNDLE_ID="${APP_ID#${TEAM_ID}.}"
+
+          if [ -n "${INPUT_BUNDLE_ID:-}" ]; then
+            BUNDLE_ID="$INPUT_BUNDLE_ID"
+          elif [ -n "${EXTRACTED_BUNDLE_ID:-}" ] && [[ "$EXTRACTED_BUNDLE_ID" != *"*"* ]]; then
+            BUNDLE_ID="$EXTRACTED_BUNDLE_ID"
+          else
+            BUNDLE_ID="$DEFAULT_BUNDLE_ID"
+          fi
+
+          if [ "$BUNDLE_ID" = "com.twojadomena.languageIslandsApp" ]; then
+            echo "::warning::BUNDLE_ID nadal wskazuje domyślne com.twojadomena.languageIslandsApp. Upewnij się, że zgadza się z App Store Connect."
+          fi
+
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          PROFILE_INSTALLED_PATH="$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
+          cp "$PROFILE_PATH" "$PROFILE_INSTALLED_PATH"
+
+          if [ -n "${INPUT_BUILD_NUMBER:-}" ]; then
+            BUILD_NUMBER="$INPUT_BUILD_NUMBER"
+          else
+            BUILD_NUMBER="${{ github.run_number }}"
+          fi
+
+          {
+            echo "KEYCHAIN_PATH=$KEYCHAIN_PATH"
+            echo "PROFILE_INSTALLED_PATH=$PROFILE_INSTALLED_PATH"
+            echo "PROFILE_UUID=$PROFILE_UUID"
+            echo "PROFILE_NAME=$PROFILE_NAME"
+            echo "TEAM_ID=$TEAM_ID"
+            echo "BUNDLE_ID=$BUNDLE_ID"
+            echo "BUILD_NUMBER=$BUILD_NUMBER"
+          } >> "$GITHUB_ENV"
+
+          echo "Prepared TestFlight signing for bundle '$BUNDLE_ID' (build $BUILD_NUMBER)."
+
+      - name: Configure Flutter iOS & Verify No Podfile (SPM)
+        run: |
+          set -euo pipefail
+          if [ -f "ios/Podfile" ]; then
+            echo "::error::Wykryto ios/Podfile — projekt używa wyłącznie Swift Package Manager."
+            exit 1
+          fi
+          flutter build ios --config-only --release --build-number="$BUILD_NUMBER"
+
+      - name: Generate ExportOptions.plist & Archive Signed Build
+        run: |
+          set -euo pipefail
+
+          EXPORT_OPTIONS_PATH="$RUNNER_TEMP/ExportOptions.plist"
+          cat > "$EXPORT_OPTIONS_PATH" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>teamID</key>
+            <string>${TEAM_ID}</string>
+            <key>signingCertificate</key>
+            <string>Apple Distribution</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>${BUNDLE_ID}</key>
+              <string>${PROFILE_NAME}</string>
+            </dict>
+            <key>uploadSymbols</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+
+          # Ustaw parametry ręcznego podpisywania WYŁĄCZNIE dla konfiguracji Release targetu Runner,
+          # aby paczki SPM z zasobami PrivacyInfo.xcprivacy nie dostały wymuszonego profilu provisioning.
+          python3 - <<'PY'
+          import os, re
+
+          pbx_path = "ios/Runner.xcodeproj/project.pbxproj"
+          with open(pbx_path, "r", encoding="utf-8") as f:
+              content = f.read()
+
+          team_id = os.environ["TEAM_ID"]
+          profile_name = os.environ["PROFILE_NAME"]
+          bundle_id = os.environ["BUNDLE_ID"]
+
+          pattern = re.compile(
+              r'(97C147071CF9000F007C117D /\* Release \*/ = \{[\s\S]*?buildSettings = \{)([\s\S]*?)(\n\t\t\t\};)'
+          )
+          match = pattern.search(content)
+          if not match:
+              raise RuntimeError("Nie znaleziono sekcji Release targetu Runner w project.pbxproj")
+
+          settings_body = match.group(2)
+          replacements = {
+              "CODE_SIGN_STYLE": "Manual",
+              "DEVELOPMENT_TEAM": f'"{team_id}"',
+              "CODE_SIGN_IDENTITY": '"Apple Distribution"',
+              "PROVISIONING_PROFILE_SPECIFIER": f'"{profile_name}"',
+              "PRODUCT_BUNDLE_IDENTIFIER": bundle_id,
+          }
+          for key, val in replacements.items():
+              key_re = re.compile(rf'(\n\t\t\t\t{re.escape(key)}\s*=\s*)[^;]+;')
+              if key_re.search(settings_body):
+                  settings_body = key_re.sub(rf'\g<1>{val};', settings_body)
+              else:
+                  settings_body += f'\n\t\t\t\t{key} = {val};'
+
+          updated = content[:match.start(2)] + settings_body + content[match.end(2):]
+          with open(pbx_path, "w", encoding="utf-8") as f:
+              f.write(updated)
+          PY
+
+          ARCHIVE_PATH="$RUNNER_TEMP/Runner.xcarchive"
+          EXPORT_PATH="$RUNNER_TEMP/export"
+
+          if [ -d "ios/Runner.xcworkspace" ]; then
+            XCODE_CONTAINER=(-workspace ios/Runner.xcworkspace)
+          else
+            XCODE_CONTAINER=(-project ios/Runner.xcodeproj)
+          fi
+
+          xcodebuild "${XCODE_CONTAINER[@]}" \
+            -scheme Runner \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$ARCHIVE_PATH" \
+            archive
+
+          xcodebuild -exportArchive \
+            -archivePath "$ARCHIVE_PATH" \
+            -exportOptionsPlist "$EXPORT_OPTIONS_PATH" \
+            -exportPath "$EXPORT_PATH"
+
+          IPA_PATH=$(find "$EXPORT_PATH" -maxdepth 1 -name '*.ipa' | head -n 1)
+          if [ -z "$IPA_PATH" ] || [ ! -f "$IPA_PATH" ]; then
+            echo "::error::Nie znaleziono wyeksportowanego pliku .ipa w $EXPORT_PATH"
+            exit 1
+          fi
+
+          echo "IPA_PATH=$IPA_PATH" >> "$GITHUB_ENV"
+          echo "Exported signed IPA: $IPA_PATH"
+
+      - name: Upload Signed IPA Artifact (Diagnostic Backup)
+        if: env.IPA_PATH != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: language-islands-testflight-ipa
+          path: ${{ env.IPA_PATH }}
+          retention-days: 7
+
+      - name: Upload to Apple TestFlight (altool)
+        env:
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          ASC_API_KEY_BASE64: ${{ secrets.ASC_API_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          KEYS_DIR="$HOME/.appstoreconnect/private_keys"
+          mkdir -p "$KEYS_DIR"
+          KEY_FILE="$KEYS_DIR/AuthKey_${ASC_API_KEY_ID}.p8"
+          printf '%s' "$ASC_API_KEY_BASE64" | tr -d '\r\n' | base64 --decode > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+
+          xcrun altool --upload-app \
+            --type ios \
+            --file "$IPA_PATH" \
+            --apiKey "$ASC_API_KEY_ID" \
+            --apiIssuer "$ASC_API_ISSUER_ID"
+
+      - name: Cleanup Signing Keychain & Credentials
+        if: always()
+        run: |
+          set +e
+          if [ -n "${KEYCHAIN_PATH:-}" ] && [ -f "$KEYCHAIN_PATH" ]; then
+            security delete-keychain "$KEYCHAIN_PATH"
+          fi
+          rm -f "$RUNNER_TEMP/dist_cert.p12" \
+                "$RUNNER_TEMP/appstore.mobileprovision" \
+                "$RUNNER_TEMP/profile.plist" \
+                "$RUNNER_TEMP/ExportOptions.plist"
+          if [ -n "${PROFILE_INSTALLED_PATH:-}" ]; then
+            rm -f "$PROFILE_INSTALLED_PATH"
+          fi
+          rm -f "$HOME/.appstoreconnect/private_keys"/AuthKey_*.p8

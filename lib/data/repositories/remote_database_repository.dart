@@ -838,9 +838,14 @@ class RemoteDatabaseRepository {
   }
 
   /// Encodes local audio recording files to Base64 before pushing to remote/Gist.
-  /// Note: Only user-recorded audio (in user_recordings/ or marked with custom audio)
-  /// is serialized to Base64. Synthesized Edge TTS audio files (in audio_cache/)
-  /// are strictly excluded to avoid bloating Gist and misclassifying TTS as human voices.
+  /// Note: Only user-recorded audio (in user_recordings/) is serialized to Base64.
+  /// Synthesized TTS cache (audio_cache/), Oracle Cloud native audio (`isNativeAudio`),
+  /// and Accent Lab clips (accent_clips/) are strictly excluded to avoid bloating Gist.
+  Future<List<SentenceCollection>> prepareCollectionsForPush(
+    List<SentenceCollection> collections,
+  ) =>
+      _prepareCollectionsForPush(collections);
+
   Future<List<SentenceCollection>> _prepareCollectionsForPush(
     List<SentenceCollection> collections,
   ) async {
@@ -849,17 +854,21 @@ class RemoteDatabaseRepository {
       final sentences = <Sentence>[];
       for (final s in col.sentences) {
         var updated = s;
-        // Target audio file -> base64 (ONLY for user recordings, not TTS cache)
-        final isTargetUserRec = updated.hasCustomTargetAudio ||
-            (updated.targetAudioPath != null &&
-                (updated.targetAudioPath!.contains('user_recordings') ||
-                    p.basename(updated.targetAudioPath!).startsWith('rec_')));
+        // Target audio file -> base64 (ONLY for user recordings, NEVER native audio or TTS cache)
+        final targetPath = updated.targetAudioPath ?? '';
+        final isCacheOrNativePath = targetPath.contains('audio_cache') ||
+            targetPath.contains('accent_clips') ||
+            targetPath.contains('accent_mirror_latest');
+        final isTargetUserRec = !updated.isNativeAudio &&
+            !isCacheOrNativePath &&
+            (targetPath.contains('user_recordings') ||
+                (targetPath.isNotEmpty &&
+                    p.basename(targetPath).startsWith('rec_')));
         if (isTargetUserRec &&
-            (updated.targetAudioBase64 == null || updated.targetAudioBase64!.trim().isEmpty) &&
-            updated.targetAudioPath != null &&
-            updated.targetAudioPath!.isNotEmpty) {
+            (updated.targetAudioBase64 == null ||
+                updated.targetAudioBase64!.trim().isEmpty)) {
           try {
-            final f = File(updated.targetAudioPath!);
+            final f = File(targetPath);
             if (await f.exists()) {
               final bytes = await f.readAsBytes();
               updated = updated.copyWith(targetAudioBase64: base64Encode(bytes));
@@ -869,19 +878,22 @@ class RemoteDatabaseRepository {
           }
         }
         // Translation audio file -> base64 (ONLY for user recordings, not TTS cache)
-        final isTransUserRec = updated.hasCustomTranslationAudio ||
-            (updated.translationAudioPath != null &&
-                (updated.translationAudioPath!.contains('user_recordings') ||
-                    p.basename(updated.translationAudioPath!).startsWith('rec_')));
+        final transPath = updated.translationAudioPath ?? '';
+        final isTransCachePath = transPath.contains('audio_cache') ||
+            transPath.contains('accent_clips');
+        final isTransUserRec = !isTransCachePath &&
+            (transPath.contains('user_recordings') ||
+                (transPath.isNotEmpty &&
+                    p.basename(transPath).startsWith('rec_')));
         if (isTransUserRec &&
-            (updated.translationAudioBase64 == null || updated.translationAudioBase64!.trim().isEmpty) &&
-            updated.translationAudioPath != null &&
-            updated.translationAudioPath!.isNotEmpty) {
+            (updated.translationAudioBase64 == null ||
+                updated.translationAudioBase64!.trim().isEmpty)) {
           try {
-            final f = File(updated.translationAudioPath!);
+            final f = File(transPath);
             if (await f.exists()) {
               final bytes = await f.readAsBytes();
-              updated = updated.copyWith(translationAudioBase64: base64Encode(bytes));
+              updated =
+                  updated.copyWith(translationAudioBase64: base64Encode(bytes));
             }
           } catch (e) {
             debugPrint('Error encoding translationAudioPath for ${s.id}: $e');

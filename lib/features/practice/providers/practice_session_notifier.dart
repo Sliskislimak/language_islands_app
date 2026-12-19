@@ -4,20 +4,28 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:language_islands_app/core/models/app_language.dart';
+import 'package:language_islands_app/core/models/app_settings.dart';
+import 'package:language_islands_app/core/models/local_api_keys.dart';
 import 'package:language_islands_app/core/models/practice_mode.dart';
 import 'package:language_islands_app/core/models/sentence.dart';
 import 'package:language_islands_app/core/models/sentence_collection.dart';
+import 'package:language_islands_app/core/models/session_telemetry.dart';
+import 'package:language_islands_app/core/models/tts_voice_profile.dart';
 import 'package:language_islands_app/core/providers/app_providers.dart';
+import 'package:language_islands_app/core/services/audio_path_resolver.dart';
 import 'package:language_islands_app/core/services/audio_playback_service.dart';
 import 'package:language_islands_app/core/services/audio_recording_service.dart';
 import 'package:language_islands_app/core/services/audio_session_bootstrap.dart';
 import 'package:language_islands_app/core/services/pip_service.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:language_islands_app/features/accent_lab/providers/accent_looper_controller.dart';
 import 'package:language_islands_app/features/collections/providers/collections_controller.dart';
 import 'package:language_islands_app/features/metrics/providers/metrics_controller.dart';
 import 'package:language_islands_app/features/practice/pause_between_reps.dart';
 import 'package:language_islands_app/features/practice/playback_speed.dart';
 import 'package:language_islands_app/features/practice/providers/practice_session_state.dart';
 import 'package:language_islands_app/features/practice/recall_thinking_duration.dart';
+import 'package:language_islands_app/features/practice/session_preset.dart';
 
 final practiceSessionProvider =
     NotifierProvider<PracticeSessionNotifier, PracticeSessionState?>(
@@ -29,6 +37,15 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
   bool _isLoopRunning = false;
   String? _manualSkipToSentenceId;
   late AudioPlaybackService _playback;
+
+  // Bufor telemetrii bieżącej sesji
+  String? _sessionId;
+  DateTime? _sessionStartedAt;
+  final List<RatingChangeEvent> _sessionRatingEvents = [];
+  final Set<String> _sessionModesUsed = {};
+  final Set<String> _sessionPracticedIds = {};
+  int _sessionRepsExecuted = 0;
+  bool _sessionFinalized = false;
 
   @override
   PracticeSessionState? build() {
@@ -56,7 +73,15 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     unawaited(releaseAppAudioSession());
   }
 
-  void startSession(SentenceCollection collection) {
+  static String _modeKey(PracticeMode mode) =>
+      mode == PracticeMode.recall ? 'recall' : 'shadowing';
+
+  void startSession(
+    SentenceCollection collection, {
+    List<String>? focusSentenceIds,
+    SessionPreset? preset,
+    Map<String, String>? sentenceOwnerCollectionIds,
+  }) {
     final repo = ref.read(languageSettingsRepositoryProvider);
     final defaultTransLang = repo.currentDefaultTranslationLanguage;
     final defaultTargetLang = repo.currentDefaultTargetLanguage;
@@ -64,13 +89,150 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     final initialTargetLang = collection.targetLanguage ?? defaultTargetLang;
     final initialTransLang = collection.translationLanguage ?? defaultTransLang;
 
+    var effectiveCollection = collection;
+    var isFocused = false;
+    var appliedFocusIds = const <String>[];
+
+    if (focusSentenceIds != null && focusSentenceIds.isNotEmpty) {
+      final byId = {for (final s in collection.sentences) s.id: s};
+      final filtered = <Sentence>[];
+      final seen = <String>{};
+      for (final rawId in focusSentenceIds) {
+        final id = rawId.trim();
+        if (id.isEmpty || !seen.add(id)) continue;
+        final match = byId[id];
+        if (match != null) {
+          filtered.add(match);
+        }
+      }
+      if (filtered.isNotEmpty) {
+        effectiveCollection = collection.copyWith(sentences: filtered);
+        isFocused = true;
+        appliedFocusIds = filtered.map((s) => s.id).toList();
+      }
+    }
+
+    final initialMode = preset?.mode ?? PracticeMode.shadowing;
+    final initialReps =
+        preset?.repsPerSentence?.clamp(1, 5) ?? 3;
+    final initialSpeed = preset?.playbackSpeed != null
+        ? PlaybackSpeed.snapToPreset(preset!.playbackSpeed!)
+        : 1.0;
+    final initialPauseReps = preset?.pauseBetweenRepsMs != null
+        ? Duration(milliseconds: preset!.pauseBetweenRepsMs!.clamp(250, 4000))
+        : const Duration(milliseconds: 1000);
+    final initialThinkDur = preset?.recallThinkingDurationMs != null
+        ? Duration(
+            milliseconds: preset!.recallThinkingDurationMs!.clamp(500, 15000),
+          )
+        : const Duration(milliseconds: 2500);
+    final initialAudioTransMode =
+        preset?.audioTranslationMode ?? AudioTranslationMode.disabled;
+
+    // Reset bufora telemetrii sesji.
+    _sessionId = 'sess_${DateTime.now().microsecondsSinceEpoch}';
+    _sessionStartedAt = DateTime.now().toUtc();
+    _sessionRatingEvents.clear();
+    _sessionModesUsed
+      ..clear()
+      ..add(_modeKey(initialMode));
+    _sessionPracticedIds.clear();
+    _sessionRepsExecuted = 0;
+    _sessionFinalized = false;
+
     state = PracticeSessionState(
-      collection: collection,
-      mode: PracticeMode.shadowing,
-      activeSentenceId: collection.sentences.firstOrNull?.id,
+      collection: effectiveCollection,
+      mode: initialMode,
+      activeSentenceId: effectiveCollection.sentences.firstOrNull?.id,
       targetLanguage: initialTargetLang,
       translationLanguage: initialTransLang,
+      repsPerSentence: initialReps,
+      playbackSpeed: initialSpeed,
+      pauseBetweenReps: initialPauseReps,
+      recallThinkingDuration: initialThinkDur,
+      audioTranslationMode: initialAudioTransMode,
+      isFocusedSession: isFocused,
+      focusSentenceIds: appliedFocusIds,
+      sentenceOwnerCollectionIds: sentenceOwnerCollectionIds ?? const {},
     );
+  }
+
+  /// Czy bieżąca sesja kwalifikuje się do zapisania w `logs/session_logs.json`.
+  bool get qualifiesForSessionLog {
+    final startedAt = _sessionStartedAt;
+    if (startedAt == null || state == null) return false;
+    final elapsedSec = DateTime.now().toUtc().difference(startedAt).inSeconds;
+    return elapsedSec >= 60 ||
+        _sessionRatingEvents.isNotEmpty ||
+        _sessionRepsExecuted >= 3;
+  }
+
+  /// Zapisuje log zakończonej sesji do `SessionLogRepository` (chronione przed dublowaniem).
+  Future<CompletedSessionLog?> finalizeSessionLog({
+    SessionSelfAssessment? selfAssessment,
+    int accentWarmupSeconds = 0,
+  }) async {
+    if (_sessionFinalized) return null;
+    final current = state;
+    final startedAt = _sessionStartedAt;
+    final sessionId = _sessionId;
+    if (current == null || startedAt == null || sessionId == null) {
+      return null;
+    }
+
+    final endedAt = DateTime.now().toUtc();
+    final rawDuration = endedAt.difference(startedAt).inSeconds;
+    final durationSeconds = rawDuration < 0 ? 0 : rawDuration;
+
+    final qualifies = durationSeconds >= 60 ||
+        _sessionRatingEvents.isNotEmpty ||
+        _sessionRepsExecuted >= 3;
+    _sessionFinalized = true;
+    if (!qualifies) return null;
+
+    final ownerIds = <String>{};
+    if (current.sentenceOwnerCollectionIds.isNotEmpty) {
+      for (final s in current.collection.sentences) {
+        final owner = current.sentenceOwnerCollectionIds[s.id];
+        if (owner != null && owner.trim().isNotEmpty) {
+          ownerIds.add(owner);
+        }
+      }
+    }
+    if (ownerIds.isEmpty) {
+      ownerIds.add(current.collection.id);
+    }
+
+    final log = CompletedSessionLog(
+      sessionId: sessionId,
+      startedAt: startedAt,
+      endedAt: endedAt,
+      durationSeconds: durationSeconds,
+      collectionIds: ownerIds.toList(),
+      modesUsed: _sessionModesUsed.toList(),
+      accentWarmupSeconds: accentWarmupSeconds < 0 ? 0 : accentWarmupSeconds,
+      repsExecuted: _sessionRepsExecuted,
+      uniqueSentencesPracticed: _sessionPracticedIds.length,
+      ratingEvents: List<RatingChangeEvent>.from(_sessionRatingEvents),
+      selfAssessment: selfAssessment,
+    );
+
+    try {
+      await ref.read(sessionLogRepositoryProvider).appendLog(log);
+    } catch (_) {
+      // Nie blokujemy wyjścia z sesji w razie błędu dyskowego.
+    }
+    return log;
+  }
+
+  SentenceCollection _replaceSentenceInSessionCollection(
+    SentenceCollection collection,
+    Sentence updated,
+  ) {
+    final nextSentences = collection.sentences
+        .map((s) => s.id == updated.id ? updated : s)
+        .toList();
+    return collection.copyWith(sentences: nextSentences);
   }
 
   void endSession() {
@@ -85,6 +247,7 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     if (mode != current.mode) {
       pauseContinuousPlayback();
     }
+    _sessionModesUsed.add(_modeKey(mode));
     state = current.copyWith(
       mode: mode,
       revealedSentenceIds: {},
@@ -104,9 +267,22 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     state = current.copyWith(revealedSentenceIds: next);
   }
 
+  void _stopAccentLabIfActive() {
+    try {
+      final looperState = ref.read(accentLooperControllerProvider);
+      if (looperState.isBusy) {
+        unawaited(ref.read(accentLooperControllerProvider.notifier).stopAll());
+      }
+    } catch (_) {
+      // Bezpieczny fallback w izolowanych testach jednostkowych.
+    }
+  }
+
   Future<void> playSentenceAudio(Sentence sentence) async {
     final current = state;
     if (current == null) return;
+
+    _stopAccentLabIfActive();
 
     if (current.isPlayingContinuous) {
       pauseContinuousPlayback();
@@ -178,15 +354,34 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     if (current == null) return;
 
     final clamped = stars.clamp(0, 5);
+    final previousStars = current.scoreForActiveMode(sentence);
+    final ownerCollectionId = current.ownerCollectionIdFor(sentence.id);
     final updated = switch (current.mode) {
       PracticeMode.shadowing => sentence.copyWith(comprehensionScore: clamped),
       PracticeMode.recall => sentence.copyWith(speakingScore: clamped),
     };
 
     final repo = ref.read(collectionRepositoryProvider);
-    await repo.updateSentence(current.collection.id, updated);
+    await repo.updateSentence(ownerCollectionId, updated);
     final refreshed =
-        await repo.getById(current.collection.id) ?? current.collection;
+        (current.isFocusedSession || current.sentenceOwnerCollectionIds.isNotEmpty)
+            ? _replaceSentenceInSessionCollection(current.collection, updated)
+            : (await repo.getById(current.collection.id) ?? current.collection);
+
+    if (clamped != previousStars) {
+      _sessionRatingEvents.add(
+        RatingChangeEvent(
+          timestamp: DateTime.now().toUtc(),
+          collectionId: ownerCollectionId,
+          sentenceId: sentence.id,
+          sentenceTargetText: sentence.targetText,
+          mode: _modeKey(current.mode),
+          previousStars: previousStars,
+          newStars: clamped,
+        ),
+      );
+    }
+    _sessionPracticedIds.add(sentence.id);
 
     if (current.mode == PracticeMode.recall) {
       await _logSpeakingRating(sentence.id, clamped);
@@ -234,11 +429,14 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
       clearNotes: trimmed == null || trimmed.isEmpty,
     );
 
+    final ownerCollectionId = current.ownerCollectionIdFor(sentenceId);
     final repo = ref.read(collectionRepositoryProvider);
-    await repo.updateSentence(current.collection.id, updated);
+    await repo.updateSentence(ownerCollectionId, updated);
 
     final refreshed =
-        await repo.getById(current.collection.id) ?? current.collection;
+        (current.isFocusedSession || current.sentenceOwnerCollectionIds.isNotEmpty)
+            ? _replaceSentenceInSessionCollection(current.collection, updated)
+            : (await repo.getById(current.collection.id) ?? current.collection);
 
     state = current.copyWith(collection: refreshed);
     ref.invalidate(collectionsControllerProvider);
@@ -248,11 +446,17 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     final current = state;
     if (current == null) return;
 
+    final ownerCollectionId = current.ownerCollectionIdFor(updatedSentence.id);
     final repo = ref.read(collectionRepositoryProvider);
-    await repo.updateSentence(current.collection.id, updatedSentence);
+    await repo.updateSentence(ownerCollectionId, updatedSentence);
 
     final refreshed =
-        await repo.getById(current.collection.id) ?? current.collection;
+        (current.isFocusedSession || current.sentenceOwnerCollectionIds.isNotEmpty)
+            ? _replaceSentenceInSessionCollection(
+                current.collection,
+                updatedSentence,
+              )
+            : (await repo.getById(current.collection.id) ?? current.collection);
 
     state = current.copyWith(collection: refreshed);
     ref.invalidate(collectionsControllerProvider);
@@ -345,6 +549,8 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     if (current == null || current.isPlayingContinuous || _isLoopRunning) {
       return;
     }
+
+    _stopAccentLabIfActive();
 
     _isLoopRunning = true;
     final token = _loopToken;
@@ -997,13 +1203,30 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     final current = state;
     if (current == null) return null;
 
-    if (sentence.hasCustomTargetAudio) {
-      if (sentence.targetAudioPath != null) {
-        final file = File(sentence.targetAudioPath!);
-        if (await file.exists()) {
-          return file.path;
+    String? docsPath;
+    try {
+      docsPath = (await getApplicationDocumentsDirectory()).path;
+    } catch (_) {}
+
+    if (sentence.isNativeAudio || sentence.hasCustomTargetAudio) {
+      if (sentence.targetAudioPath != null &&
+          sentence.targetAudioPath!.trim().isNotEmpty) {
+        final resolved = await AudioPathResolver.resolvePath(
+          sentence.targetAudioPath,
+          docsDirPath: docsPath,
+        );
+        if (resolved != null && await File(resolved).exists()) {
+          return resolved;
         }
       }
+
+      // Never overwrite native audio with synthesized TTS
+      if (sentence.isNativeAudio) {
+        throw StateError(
+          'Brak pliku native audio dla zdania "${sentence.id}" (${sentence.audioSourceLabel ?? 'źródło native'}).',
+        );
+      }
+
       // If path was missing or points to a non-existent file, materialize from base64
       if (sentence.targetAudioBase64 != null &&
           sentence.targetAudioBase64!.trim().isNotEmpty) {
@@ -1015,8 +1238,11 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
             isTargetLanguage: true,
           );
           if (await File(materializedPath).exists()) {
+            final storedPath = docsPath != null
+                ? AudioPathResolver.toRelativePath(materializedPath, docsPath)
+                : materializedPath;
             final repo = ref.read(collectionRepositoryProvider);
-            final withPath = sentence.copyWith(targetAudioPath: materializedPath);
+            final withPath = sentence.copyWith(targetAudioPath: storedPath);
             await repo.updateSentence(current.collection.id, withPath);
 
             final refreshed =
@@ -1033,20 +1259,34 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
 
     final tts = ref.read(azureTtsServiceProvider);
     final repo = ref.read(collectionRepositoryProvider);
+    final settingsRepo = ref.read(appSettingsRepositoryProvider);
+
+    AppSettings settings = const AppSettings();
+    LocalApiKeys keys = const LocalApiKeys();
+    try {
+      settings = await settingsRepo.loadSettings();
+      keys = await settingsRepo.loadApiKeys();
+    } catch (_) {}
 
     final lang =
         AppLanguage.fromCode(current.targetLanguage) ??
         AppLanguage.fromCode('ja') ??
         AppLanguage.defaultLanguage;
+    final profile = settings.targetVoiceProfileFor(lang.code);
 
     final path = await tts.ensureTargetAudio(
       sentence,
       targetLanguageCode: lang.code,
-      voiceName: lang.voiceName,
-      locale: lang.locale,
+      voiceName: profile.voiceId,
+      locale: profile.locale,
+      voiceProfile: profile,
+      apiKeys: keys,
     );
-    if (path != sentence.targetAudioPath) {
-      final withPath = sentence.copyWith(targetAudioPath: path);
+    final storedPath = docsPath != null
+        ? AudioPathResolver.toRelativePath(path, docsPath)
+        : path;
+    if (storedPath != sentence.targetAudioPath) {
+      final withPath = sentence.copyWith(targetAudioPath: storedPath);
       await repo.updateSentence(current.collection.id, withPath);
 
       final refreshed =
@@ -1062,11 +1302,20 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     final current = state;
     if (current == null) return null;
 
+    String? docsPath;
+    try {
+      docsPath = (await getApplicationDocumentsDirectory()).path;
+    } catch (_) {}
+
     if (sentence.hasCustomTranslationAudio) {
-      if (sentence.translationAudioPath != null) {
-        final file = File(sentence.translationAudioPath!);
-        if (await file.exists()) {
-          return file.path;
+      if (sentence.translationAudioPath != null &&
+          sentence.translationAudioPath!.trim().isNotEmpty) {
+        final resolved = await AudioPathResolver.resolvePath(
+          sentence.translationAudioPath,
+          docsDirPath: docsPath,
+        );
+        if (resolved != null && await File(resolved).exists()) {
+          return resolved;
         }
       }
       // If path was missing or points to a non-existent file, materialize from base64
@@ -1080,9 +1329,12 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
             isTargetLanguage: false,
           );
           if (await File(materializedPath).exists()) {
+            final storedPath = docsPath != null
+                ? AudioPathResolver.toRelativePath(materializedPath, docsPath)
+                : materializedPath;
             final repo = ref.read(collectionRepositoryProvider);
             final withPath =
-                sentence.copyWith(translationAudioPath: materializedPath);
+                sentence.copyWith(translationAudioPath: storedPath);
             await repo.updateSentence(current.collection.id, withPath);
 
             final refreshed =
@@ -1099,24 +1351,57 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
 
     final tts = ref.read(azureTtsServiceProvider);
     final repo = ref.read(collectionRepositoryProvider);
+    final settingsRepo = ref.read(appSettingsRepositoryProvider);
+
+    AppSettings settings = const AppSettings();
+    LocalApiKeys keys = const LocalApiKeys();
+    try {
+      settings = await settingsRepo.loadSettings();
+      keys = await settingsRepo.loadApiKeys();
+    } catch (_) {}
+
+    final configuredTrans = settings.translationVoiceProfile;
+    if (configuredTrans.providerType == TtsProviderType.disabled) {
+      return null;
+    }
 
     final lang =
         AppLanguage.fromCode(current.translationLanguage) ??
         AppLanguage.defaultLanguage;
 
+    // If user explicitly configured a non-default provider or matching language,
+    // use translationVoiceProfile directly; otherwise respect session translationLanguage
+    final effectiveProfile =
+        configuredTrans.providerType == TtsProviderType.edgeFree &&
+                configuredTrans.locale.split('-').first.toLowerCase() !=
+                    lang.code.toLowerCase()
+            ? TtsVoiceProfile(
+                providerType: TtsProviderType.edgeFree,
+                voiceId: lang.voiceName,
+                locale: lang.locale,
+              )
+            : configuredTrans;
+
     final path = await tts.ensureTranslationAudio(
       sentence,
-      voiceName: lang.voiceName,
-      locale: lang.locale,
+      voiceName: effectiveProfile.voiceId,
+      locale: effectiveProfile.locale,
+      voiceProfile: effectiveProfile,
+      apiKeys: keys,
     );
-    if (path != null && path != sentence.translationAudioPath) {
-      final withPath = sentence.copyWith(translationAudioPath: path);
-      await repo.updateSentence(current.collection.id, withPath);
+    if (path != null) {
+      final storedPath = docsPath != null
+          ? AudioPathResolver.toRelativePath(path, docsPath)
+          : path;
+      if (storedPath != sentence.translationAudioPath) {
+        final withPath = sentence.copyWith(translationAudioPath: storedPath);
+        await repo.updateSentence(current.collection.id, withPath);
 
-      final refreshed =
-          await repo.getById(current.collection.id) ?? current.collection;
-      state = state?.copyWith(collection: refreshed);
-      ref.invalidate(collectionsControllerProvider);
+        final refreshed =
+            await repo.getById(current.collection.id) ?? current.collection;
+        state = state?.copyWith(collection: refreshed);
+        ref.invalidate(collectionsControllerProvider);
+      }
     }
 
     return path;
@@ -1133,11 +1418,17 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     final sentence = current.collection.sentences[index];
 
     final updated = sentence.copyWith(totalReps: sentence.totalReps + 1);
+    final ownerCollectionId = current.ownerCollectionIdFor(sentenceId);
     final repo = ref.read(collectionRepositoryProvider);
-    await repo.updateSentence(current.collection.id, updated);
+    await repo.updateSentence(ownerCollectionId, updated);
 
     final refreshed =
-        await repo.getById(current.collection.id) ?? current.collection;
+        (current.isFocusedSession || current.sentenceOwnerCollectionIds.isNotEmpty)
+            ? _replaceSentenceInSessionCollection(current.collection, updated)
+            : (await repo.getById(current.collection.id) ?? current.collection);
+
+    _sessionRepsExecuted++;
+    _sessionPracticedIds.add(sentenceId);
 
     var practiced = Set<String>.from(state!.sessionPracticedSentenceIds);
     practiced.add(sentenceId);

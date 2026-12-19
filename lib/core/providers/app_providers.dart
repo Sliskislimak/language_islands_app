@@ -1,12 +1,18 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:language_islands_app/core/services/ai_coach/ai_coach_service.dart';
 import 'package:language_islands_app/core/services/audio_playback_service.dart';
 import 'package:language_islands_app/core/services/azure_tts_service.dart';
+import 'package:language_islands_app/core/services/oracle/oracle_island_service.dart';
 import 'package:language_islands_app/core/services/pip_service.dart';
+import 'package:language_islands_app/data/repositories/accent_idol_repository.dart';
+import 'package:language_islands_app/data/repositories/ai_report_repository.dart';
+import 'package:language_islands_app/data/repositories/app_settings_repository.dart';
 import 'package:language_islands_app/data/repositories/collection_repository.dart';
 import 'package:language_islands_app/data/repositories/kanji_repository.dart';
 import 'package:language_islands_app/data/repositories/language_settings_repository.dart';
 import 'package:language_islands_app/data/repositories/remote_database_repository.dart';
 import 'package:language_islands_app/data/repositories/schedule_repository.dart';
+import 'package:language_islands_app/data/repositories/session_log_repository.dart';
 import 'package:language_islands_app/data/repositories/user_metrics_repository.dart';
 
 final remoteDatabaseRepositoryProvider = Provider<RemoteDatabaseRepository>((ref) {
@@ -24,6 +30,28 @@ final languageSettingsRepositoryProvider =
   return LanguageSettingsRepository();
 });
 
+final accentIdolRepositoryProvider = Provider<AccentIdolRepository>((ref) {
+  return AccentIdolRepository();
+});
+
+final sessionLogRepositoryProvider = Provider<SessionLogRepository>((ref) {
+  return SessionLogRepository();
+});
+
+final aiReportRepositoryProvider = Provider<AiReportRepository>((ref) {
+  return AiReportRepository();
+});
+
+final aiCoachServiceProvider = Provider<AiCoachService>((ref) {
+  final service = AiCoachService();
+  ref.onDispose(service.dispose);
+  return service;
+});
+
+final appSettingsRepositoryProvider = Provider<AppSettingsRepository>((ref) {
+  return AppSettingsRepository();
+});
+
 final collectionRepositoryProvider = Provider<CollectionRepository>((ref) {
   return CollectionRepository();
 });
@@ -34,6 +62,12 @@ final userMetricsRepositoryProvider = Provider<UserMetricsRepository>((ref) {
 
 final scheduleRepositoryProvider = Provider<ScheduleRepository>((ref) {
   return ScheduleRepository();
+});
+
+final oracleIslandServiceProvider = Provider<OracleIslandService>((ref) {
+  final service = OracleIslandService();
+  ref.onDispose(service.dispose);
+  return service;
 });
 
 final azureTtsServiceProvider = Provider<AzureTtsService>((ref) {

@@ -152,6 +152,10 @@ bool _isRomajiRune(int rune) {
   if (rune >= 0x41 && rune <= 0x5A) return true;
   if (rune >= 0x61 && rune <= 0x7A) return true;
   if (rune >= 0xC0 && rune <= 0x024F) return true;
+  // Preserve Cyrillic script (Russian/Ukrainian phonetic readings & stress marks)
+  if (rune >= 0x0400 && rune <= 0x04FF) return true;
+  if (rune >= 0x0500 && rune <= 0x052F) return true;
+  if (rune == 0x0301) return true; // Combining acute accent (Russian stress mark)
   return rune == 0x27 || rune == 0x2019;
 }
 

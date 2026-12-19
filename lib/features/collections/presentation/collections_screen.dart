@@ -4,11 +4,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:language_islands_app/core/models/app_language.dart';
 import 'package:language_islands_app/core/models/sentence_collection.dart';
 import 'package:language_islands_app/core/theme/app_theme.dart';
+import 'package:language_islands_app/features/ai_coach/presentation/screens/ai_coach_screen.dart';
 import 'package:language_islands_app/features/collections/presentation/add_sentence_for_friend_dialog.dart';
 import 'package:language_islands_app/features/collections/presentation/edit_collection_json_dialog.dart';
 import 'package:language_islands_app/features/collections/presentation/import_collection_dialog.dart';
 import 'package:language_islands_app/features/collections/presentation/manage_collection_screen.dart';
 import 'package:language_islands_app/features/collections/presentation/language_management_dialog.dart';
+import 'package:language_islands_app/features/collections/presentation/prefetch_audio_dialog.dart';
 import 'package:language_islands_app/features/collections/presentation/remote_sync_dialog.dart';
 import 'package:language_islands_app/features/collections/presentation/select_target_language_dialog.dart';
 import 'package:language_islands_app/features/collections/presentation/select_translation_voice_dialog.dart';
@@ -19,7 +21,10 @@ import 'package:language_islands_app/features/info/presentation/screens/philosop
 import 'package:language_islands_app/features/info/presentation/screens/study_plans_screen.dart';
 import 'package:language_islands_app/features/metrics/presentation/screens/daily_history_screen.dart';
 import 'package:language_islands_app/features/metrics/presentation/screens/metrics_screen.dart';
+import 'package:language_islands_app/features/oracle_sync/presentation/screens/oracle_islands_screen.dart';
 import 'package:language_islands_app/features/practice/presentation/practice_session_screen.dart';
+import 'package:language_islands_app/features/settings/presentation/screens/settings_screen.dart';
+import 'package:language_islands_app/features/settings/providers/app_settings_controller.dart';
 
 class CollectionsScreen extends ConsumerWidget {
   const CollectionsScreen({super.key});
@@ -27,6 +32,9 @@ class CollectionsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final collectionsAsync = ref.watch(collectionsControllerProvider);
+    final settings = ref.watch(appSettingsProvider).valueOrNull;
+    final enableOracleSync = settings?.enableOracleSync ?? true;
+    final enableAiCoach = settings?.enableAiCoach ?? false;
 
     return Scaffold(
       backgroundColor: AppTheme.bgDark,
@@ -54,6 +62,22 @@ class CollectionsScreen extends ConsumerWidget {
               color: AppTheme.sakuraPrimary,
             ),
           ),
+          if (enableOracleSync)
+            IconButton(
+              key: const ValueKey('appbar_oracle_islands_button'),
+              tooltip: 'Wyspy z Serwera (Oracle Cloud)',
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const OracleIslandsScreen(),
+                  ),
+                );
+              },
+              icon: const Icon(
+                Icons.cloud_download_rounded,
+                color: AppTheme.greenMatcha,
+              ),
+            ),
           IconButton(
             tooltip: 'Zdalna baza zdań / Synchronizacja',
             onPressed: () => showRemoteSyncDialog(context),
@@ -76,6 +100,21 @@ class CollectionsScreen extends ConsumerWidget {
               color: AppTheme.textLight,
             ),
           ),
+          IconButton(
+            key: const ValueKey('appbar_settings_button'),
+            tooltip: 'Ustawienia (TTS, BYOK, Moduły)',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const SettingsScreen(),
+                ),
+              );
+            },
+            icon: const Icon(
+              Icons.settings_rounded,
+              color: AppTheme.textLight,
+            ),
+          ),
           PopupMenuButton<_CollectionsMenuAction>(
             tooltip: 'Więcej opcji',
             icon: const Icon(Icons.more_vert_rounded),
@@ -88,6 +127,18 @@ class CollectionsScreen extends ConsumerWidget {
                   showSelectTargetLanguageDialog(context);
                 case _CollectionsMenuAction.translationVoice:
                   showSelectTranslationVoiceDialog(context);
+                case _CollectionsMenuAction.oracleIslands:
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const OracleIslandsScreen(),
+                    ),
+                  );
+                case _CollectionsMenuAction.aiCoach:
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const AiCoachScreen(),
+                    ),
+                  );
                 case _CollectionsMenuAction.remoteSync:
                   showRemoteSyncDialog(context);
                 case _CollectionsMenuAction.importJson:
@@ -112,6 +163,12 @@ class CollectionsScreen extends ConsumerWidget {
                   );
                 case _CollectionsMenuAction.languageManagement:
                   showLanguageManagementDialog(context);
+                case _CollectionsMenuAction.settings:
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const SettingsScreen(),
+                    ),
+                  );
               }
             },
             itemBuilder: (context) => [
@@ -136,6 +193,24 @@ class CollectionsScreen extends ConsumerWidget {
                   label: 'Głos lektora tłumaczenia',
                 ),
               ),
+              if (enableOracleSync)
+                const PopupMenuItem(
+                  value: _CollectionsMenuAction.oracleIslands,
+                  child: _PopupMenuRow(
+                    icon: Icons.cloud_download_rounded,
+                    label: 'Wyspy z Serwera (Oracle Cloud)',
+                    color: AppTheme.greenMatcha,
+                  ),
+                ),
+              if (enableAiCoach)
+                const PopupMenuItem(
+                  value: _CollectionsMenuAction.aiCoach,
+                  child: _PopupMenuRow(
+                    icon: Icons.analytics_rounded,
+                    label: 'AI Coach (Raporty i Plan)',
+                    color: AppTheme.sakuraPrimary,
+                  ),
+                ),
               const PopupMenuItem(
                 value: _CollectionsMenuAction.remoteSync,
                 child: _PopupMenuRow(
@@ -174,8 +249,15 @@ class CollectionsScreen extends ConsumerWidget {
               const PopupMenuItem(
                 value: _CollectionsMenuAction.languageManagement,
                 child: _PopupMenuRow(
-                  icon: Icons.settings_outlined,
+                  icon: Icons.language_rounded,
                   label: 'Odblokowane języki',
+                ),
+              ),
+              const PopupMenuItem(
+                value: _CollectionsMenuAction.settings,
+                child: _PopupMenuRow(
+                  icon: Icons.settings_rounded,
+                  label: 'Ustawienia',
                 ),
               ),
             ],
@@ -528,6 +610,11 @@ class _CollectionTile extends ConsumerWidget {
                         color: AppTheme.surfaceElevated,
                         onSelected: (action) async {
                           switch (action) {
+                            case _CollectionTileAction.prefetchAudio:
+                              await showPrefetchAudioDialog(
+                                context,
+                                collection,
+                              );
                             case _CollectionTileAction.manageSentences:
                               Navigator.of(context).push(
                                 MaterialPageRoute<void>(
@@ -572,6 +659,14 @@ class _CollectionTile extends ConsumerWidget {
                           }
                         },
                         itemBuilder: (context) => [
+                          const PopupMenuItem(
+                            value: _CollectionTileAction.prefetchAudio,
+                            child: _PopupMenuRow(
+                              icon: Icons.download_for_offline_outlined,
+                              label: 'Pobierz całe audio offline',
+                              color: AppTheme.greenMatcha,
+                            ),
+                          ),
                           const PopupMenuItem(
                             value: _CollectionTileAction.manageSentences,
                             child: _PopupMenuRow(
@@ -803,15 +898,19 @@ enum _CollectionsMenuAction {
   addSentenceForFriend,
   targetLanguage,
   translationVoice,
+  oracleIslands,
+  aiCoach,
   remoteSync,
   importJson,
   dailyHistory,
   metrics,
   philosophy,
   languageManagement,
+  settings,
 }
 
 enum _CollectionTileAction {
+  prefetchAudio,
   manageSentences,
   changeTargetLanguage,
   changeVoice,

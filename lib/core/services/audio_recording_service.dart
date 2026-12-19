@@ -14,6 +14,7 @@ abstract class AudioRecordingService {
     required String sentenceId,
     required bool isTargetLanguage,
   });
+  Future<String> startRecordingToPath(String targetPath);
   Future<String?> stopRecording();
   Future<void> cancelRecording();
   Future<String> convertAudioFileToBase64(String filePath);
@@ -92,9 +93,26 @@ class RecordAudioRecordingService implements AudioRecordingService {
       sentenceId: sentenceId,
       isTargetLanguage: isTargetLanguage,
     );
+    return startRecordingToPath(targetPath);
+  }
+
+  @override
+  Future<String> startRecordingToPath(String targetPath) async {
+    final hasPerm = await hasPermission();
+    if (!hasPerm) {
+      throw const AudioRecordingPermissionException(
+        'Brak uprawnień do korzystania z mikrofonu.',
+      );
+    }
+
+    if (await isRecording()) {
+      await stopRecording();
+    }
+
     _currentRecordingPath = targetPath;
 
     final targetFile = File(targetPath);
+    await targetFile.parent.create(recursive: true);
     if (await targetFile.exists()) {
       try {
         await targetFile.delete();

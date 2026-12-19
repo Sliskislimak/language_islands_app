@@ -30,6 +30,9 @@ jobs:
       - name: Install Dependencies
         run: flutter pub get
 
+      - name: Run Tests
+        run: flutter test --reporter=compact
+
       - name: Build iOS (No Codesign)
         run: flutter build ios --release --no-codesign
 
@@ -50,20 +53,21 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/friend-guide-website' || github.ref == 'refs/heads/feat/friend-shared-list-sync'
         with:
-          tag_name: v1.4.0
-          name: "Language Islands v1.4.0 (Release)"
+          tag_name: v2.0.0
+          name: "Language Islands v2.0.0 (Release)"
           draft: false
           prerelease: false
           body: |
-            ## 🌸 Language Islands v1.4.0 (iOS IPA)
+            ## 🌸 Language Islands v2.0.0 (iOS IPA)
 
-            Dedicated language exchange app for **Koharu & Jakub**.
+            Minimalistyczny trener wymowy, Shadowingu i Active Recall (v2.0.0+6).
 
-            ### 🇷🇺 Highlights (v1.4.0 - Język rosyjski & Interaktywna tablica cyrylicy)
-            - 🇷🇺 **Obsługa języka rosyjskiego (`ru`)**: Rosyjski lektor Microsoft Edge Neural TTS (`ru-RU-SvetlanaNeural`) dostępny w wyborze języka docelowego i tłumaczeń
-            - 🔤 **Interaktywna tablica cyrylicy (Cyrylica · Азбука)**: Nowa zakładka na dolnym pasku z pełnym zestawem 33 liter alfabetu rosyjskiego (10 samogłosek, 21 spółgłosek, 2 znaki specjalne), polską wymową, wskazówkami oraz odsłuchem wymowy litery i przykładowego słowa
-            - 🗑️ **Wszystkie funkcje v1.3.0**: Bezpieczne usuwanie list i czyszczenie pamięci audio / naprawa przesunięć JSON
-            - 🎙️ **Wszystkie funkcje v1.2.0**: Dwujęzyczne nagrywanie głosu (Koharu & Jakub), synchronizacja Gist Base64, priorytet żywego głosu
+            ### ✨ Nowości w v2.0.0
+            - ⚙️ **Centralny `SettingsScreen` & Feature Flags**: Jedno miejsce konfiguracji modułów (`Accent Lab`, `Oracle Sync`, `AI Coach`) oraz bezpiecznego lokalnego magazynu kluczy API (BYOK, bez zapisu na Gist)
+            - 🗣️ **Wielodostawcowy silnik TTS BYOK + bezpiecznik kosztów**: Wsparcie dla `ElevenLabs`, `OpenAI-Compatible`, `Azure Speech` i darmowego `Edge TTS` (w tym `ru-RU-DmitryNeural`) z estymacją znaków przed masowym pobieraniem offline (`prefetchAllAudio`)
+            - ☁️ **Oracle Cloud / Second Brain Sync**: Pobieranie gotowych wysp z prawdziwego audio `native`, klipami rozgrzewkowymi (`warmup`) i zlecaniem własnych nagrań/linków przez Tailscale
+            - 🎙️ **Accent Lab (Looper A–B & Lustro A/B)**: Precyzyjne pętlenie fragmentów A–B (Chorusing / Shadowing), profile Idoli ze ślepymi punktami oraz porównawcze nagrywanie głosu Idol ⇄ Ty
+            - 📊 **Telemetria regresji gwiazdek (`5★↓`) + AI Coach + Smart Session Launcher**: Wykrywanie utrat opanowania w `session_logs.json`, samoocena po sesji oraz celowane sesje przekrojowe bez utraty zdań w kolekcjach
 
             ### 📱 How to Install via SideStore
             1. Download `Runner.ipa` on your iPhone in Safari.

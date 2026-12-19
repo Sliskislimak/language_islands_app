@@ -64,6 +64,12 @@ class CollectionsController extends AsyncNotifier<List<SentenceCollection>> {
     ref.invalidateSelf();
   }
 
+  Future<void> saveCollection(SentenceCollection collection) async {
+    final repo = ref.read(collectionRepositoryProvider);
+    await repo.updateCollection(collection);
+    ref.invalidateSelf();
+  }
+
   Future<void> updateCollectionTitle(String collectionId, String newTitle) async {
     final repo = ref.read(collectionRepositoryProvider);
     final collection = await repo.getById(collectionId);

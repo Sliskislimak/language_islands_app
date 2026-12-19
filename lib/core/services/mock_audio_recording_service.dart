@@ -57,6 +57,22 @@ class MockAudioRecordingService implements AudioRecordingService {
   }
 
   @override
+  Future<String> startRecordingToPath(String targetPath) async {
+    if (!hasPermissionResult) {
+      throw const AudioRecordingPermissionException('Permission denied');
+    }
+    isRecordingState = true;
+    currentSentenceId = 'accent_mirror';
+    currentIsTargetLanguage = true;
+    final f = File(targetPath);
+    if (!f.parent.existsSync()) {
+      f.parent.createSync(recursive: true);
+    }
+    lastRecordedPath = targetPath;
+    return targetPath;
+  }
+
+  @override
   Future<String?> stopRecording() async {
     if (!isRecordingState) return null;
     isRecordingState = false;

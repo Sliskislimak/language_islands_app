@@ -1,10 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:language_islands_app/core/models/accent_idol.dart';
 import 'package:language_islands_app/core/models/app_language.dart';
 import 'package:language_islands_app/core/models/practice_mode.dart';
 import 'package:language_islands_app/core/models/sentence_collection.dart';
+import 'package:language_islands_app/core/providers/app_providers.dart';
 import 'package:language_islands_app/core/theme/app_theme.dart';
+import 'package:language_islands_app/features/accent_lab/presentation/screens/accent_lab_screen.dart';
+import 'package:language_islands_app/features/accent_lab/providers/accent_idols_controller.dart';
+import 'package:language_islands_app/features/settings/providers/app_settings_controller.dart';
 import 'package:language_islands_app/features/collections/presentation/manage_collection_screen.dart';
 import 'package:language_islands_app/features/collections/presentation/select_translation_voice_dialog.dart';
 import 'package:language_islands_app/features/collections/presentation/sentence_edit_dialog.dart';
@@ -20,14 +27,25 @@ import 'package:language_islands_app/features/practice/presentation/widgets/play
 import 'package:language_islands_app/features/practice/presentation/widgets/recall_thinking_duration_button.dart';
 import 'package:language_islands_app/features/practice/presentation/widgets/sentence_card_widget.dart';
 import 'package:language_islands_app/features/practice/presentation/widgets/session_metrics_sidebar.dart';
+import 'package:language_islands_app/features/practice/presentation/widgets/session_self_assessment_sheet.dart';
 import 'package:language_islands_app/features/practice/presentation/widgets/weak_sentences_filter_button.dart';
 import 'package:language_islands_app/features/practice/providers/practice_session_notifier.dart';
 import 'package:language_islands_app/features/practice/providers/practice_session_state.dart';
+import 'package:language_islands_app/features/practice/session_preset.dart';
 
 class PracticeSessionScreen extends ConsumerStatefulWidget {
-  const PracticeSessionScreen({super.key, required this.collection});
+  const PracticeSessionScreen({
+    super.key,
+    required this.collection,
+    this.focusSentenceIds,
+    this.preset,
+    this.sentenceOwnerCollectionIds,
+  });
 
   final SentenceCollection collection;
+  final List<String>? focusSentenceIds;
+  final SessionPreset? preset;
+  final Map<String, String>? sentenceOwnerCollectionIds;
 
   @override
   ConsumerState<PracticeSessionScreen> createState() =>
@@ -37,15 +55,61 @@ class PracticeSessionScreen extends ConsumerStatefulWidget {
 class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   final _sentenceItemKeys = <String, GlobalKey>{};
   bool _forceListViewInLandscape = false;
+  bool _allowPop = false;
+  bool _isHandlingExit = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref
-          .read(practiceSessionProvider.notifier)
-          .startSession(widget.collection);
+      if (!mounted) return;
+      ref.read(practiceSessionProvider.notifier).startSession(
+            widget.collection,
+            focusSentenceIds: widget.focusSentenceIds,
+            preset: widget.preset,
+            sentenceOwnerCollectionIds: widget.sentenceOwnerCollectionIds,
+          );
     });
+  }
+
+  Future<void> _handleExit() async {
+    if (_isHandlingExit) return;
+    _isHandlingExit = true;
+    try {
+      final notifier = ref.read(practiceSessionProvider.notifier);
+      notifier.pauseContinuousPlayback();
+      final log = await notifier.finalizeSessionLog();
+
+      final enableAiCoach =
+          ref.read(appSettingsProvider).valueOrNull?.enableAiCoach ?? false;
+
+      if (log != null && enableAiCoach && mounted) {
+        final assessment = await showSessionSelfAssessmentSheet(
+          context,
+          repsExecuted: log.repsExecuted,
+          regressionsCount: log.regressionsCount,
+        );
+        if (assessment != null) {
+          await ref
+              .read(sessionLogRepositoryProvider)
+              .updateSelfAssessment(log.sessionId, assessment);
+        }
+      }
+    } catch (_) {
+      // Nie blokujemy wyjścia z sesji.
+    } finally {
+      if (mounted) {
+        setState(() {
+          _allowPop = true;
+        });
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && Navigator.of(context).canPop()) {
+            Navigator.of(context).pop();
+          }
+        });
+      }
+      _isHandlingExit = false;
+    }
   }
 
   @override
@@ -132,16 +196,92 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
     final session = ref.watch(practiceSessionProvider);
     final collection = session?.collection ?? widget.collection;
     final mode = session?.mode ?? PracticeMode.shadowing;
+    final enableAccentLab =
+        ref.watch(appSettingsProvider).valueOrNull?.enableAccentLab ?? true;
+    final idols =
+        ref.watch(accentIdolsControllerProvider).valueOrNull ?? const <AccentIdol>[];
+    final targetLangCode = session?.targetLanguage ?? collection.targetLanguage ?? 'ja';
+    AccentIdol? activeIdolForLang;
+    for (final idol in idols) {
+      if (idol.languageCode == targetLangCode && idol.isActiveForLanguage) {
+        activeIdolForLang = idol;
+        break;
+      }
+    }
+    final hasWarmup = collection.warmupAudioPath != null &&
+        collection.warmupAudioPath!.trim().isNotEmpty;
+    final firstIdolBookmark = activeIdolForLang != null &&
+            activeIdolForLang.clipBookmarks.isNotEmpty
+        ? activeIdolForLang.clipBookmarks.first
+        : null;
+    final showWarmupShortcut =
+        enableAccentLab && (hasWarmup || firstIdolBookmark != null);
 
-    return Scaffold(
+    final isFocusedSession = session?.isFocusedSession ?? false;
+
+    return PopScope(
+      canPop: _allowPop,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        unawaited(_handleExit());
+      },
+      child: Scaffold(
       backgroundColor: AppTheme.bgDark,
       appBar: AppBar(
         backgroundColor: AppTheme.bgDark,
-        title: Text(
-          collection.title,
-          style: const TextStyle(color: AppTheme.textLight, fontSize: 16),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              collection.title,
+              style: const TextStyle(color: AppTheme.textLight, fontSize: 16),
+              overflow: TextOverflow.ellipsis,
+            ),
+            if (isFocusedSession)
+              Text(
+                'Sesja celowana · ${collection.sentences.length} zdań',
+                style: const TextStyle(
+                  color: AppTheme.greenMatcha,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+          ],
         ),
         actions: [
+          if (showWarmupShortcut)
+            IconButton(
+              tooltip: 'Rozgrzewka akcentowa (Looper A–B)',
+              icon: const Icon(
+                Icons.graphic_eq_rounded,
+                color: AppTheme.greenMatcha,
+              ),
+              onPressed: () {
+                ref
+                    .read(practiceSessionProvider.notifier)
+                    .pauseContinuousPlayback();
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => hasWarmup
+                        ? AccentLabScreen(
+                            initialClipRelativePath: collection.warmupAudioPath,
+                            initialClipLabel: '${collection.title} (Warmup)',
+                            initialLanguageCode: targetLangCode,
+                          )
+                        : AccentLabScreen(
+                            initialClipRelativePath:
+                                firstIdolBookmark!.clipRelativePath,
+                            initialClipLabel: firstIdolBookmark.label,
+                            initialStartMs: firstIdolBookmark.startMs,
+                            initialEndMs: firstIdolBookmark.endMs,
+                            initialSpeed: firstIdolBookmark.defaultSpeed,
+                            initialLanguageCode: targetLangCode,
+                          ),
+                  ),
+                );
+              },
+            ),
           if (isLandscape)
             IconButton(
               tooltip: 'Włącz tryb biurkowy (Landscape)',
@@ -415,6 +555,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
           );
         },
       ),
+    ),
     );
   }
 }

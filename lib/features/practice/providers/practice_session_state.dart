@@ -47,6 +47,9 @@ class PracticeSessionState {
     this.pipTranslationUnderPhonetics = true,
     this.translationLanguage = 'en',
     this.targetLanguage = 'ja',
+    this.isFocusedSession = false,
+    this.focusSentenceIds = const [],
+    this.sentenceOwnerCollectionIds = const {},
   });
 
   final SentenceCollection collection;
@@ -56,6 +59,18 @@ class PracticeSessionState {
   final String? audioError;
   final String translationLanguage;
   final String targetLanguage;
+
+  /// Czy sesja została uruchomiona w trybie celowanym (podzbiór zdań / AI Coach).
+  final bool isFocusedSession;
+
+  /// Uporządkowana lista ID zdań dla sesji celowanej.
+  final List<String> focusSentenceIds;
+
+  /// Mapa `sentenceId -> ownerCollectionId` chroniąca oryginalne kolekcje przy sesji celowanej/przekrojowej.
+  final Map<String, String> sentenceOwnerCollectionIds;
+
+  String ownerCollectionIdFor(String sentenceId) =>
+      sentenceOwnerCollectionIds[sentenceId] ?? collection.id;
 
   final bool isPlayingContinuous;
   final int repsPerSentence;
@@ -154,6 +169,9 @@ class PracticeSessionState {
     bool? pipTranslationUnderPhonetics,
     String? translationLanguage,
     String? targetLanguage,
+    bool? isFocusedSession,
+    List<String>? focusSentenceIds,
+    Map<String, String>? sentenceOwnerCollectionIds,
   }) {
     return PracticeSessionState(
       collection: collection ?? this.collection,
@@ -192,6 +210,10 @@ class PracticeSessionState {
           pipTranslationUnderPhonetics ?? this.pipTranslationUnderPhonetics,
       translationLanguage: translationLanguage ?? this.translationLanguage,
       targetLanguage: targetLanguage ?? this.targetLanguage,
+      isFocusedSession: isFocusedSession ?? this.isFocusedSession,
+      focusSentenceIds: focusSentenceIds ?? this.focusSentenceIds,
+      sentenceOwnerCollectionIds:
+          sentenceOwnerCollectionIds ?? this.sentenceOwnerCollectionIds,
     );
   }
 }

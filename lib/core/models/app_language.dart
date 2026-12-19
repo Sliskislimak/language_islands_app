@@ -1,3 +1,18 @@
+class EdgeVoiceOption {
+  const EdgeVoiceOption({
+    required this.voiceName,
+    required this.displayName,
+    this.genderLabel,
+  });
+
+  final String voiceName;
+  final String displayName;
+  final String? genderLabel;
+
+  String get fullLabel =>
+      genderLabel != null ? '$displayName ($genderLabel)' : displayName;
+}
+
 class AppLanguage {
   const AppLanguage({
     required this.code,
@@ -7,6 +22,7 @@ class AppLanguage {
     required this.voiceName,
     required this.locale,
     required this.voiceDisplayName,
+    this.alternativeVoices = const [],
   });
 
   final String code;
@@ -16,6 +32,12 @@ class AppLanguage {
   final String voiceName;
   final String locale;
   final String voiceDisplayName;
+  final List<EdgeVoiceOption> alternativeVoices;
+
+  List<EdgeVoiceOption> get allEdgeVoices => [
+        EdgeVoiceOption(voiceName: voiceName, displayName: voiceDisplayName),
+        ...alternativeVoices,
+      ];
 
   String get labelWithFlag => '$flagEmoji $name';
 
@@ -39,6 +61,13 @@ class AppLanguage {
       voiceName: 'pl-PL-MarekNeural',
       locale: 'pl-PL',
       voiceDisplayName: 'Marek',
+      alternativeVoices: [
+        EdgeVoiceOption(
+          voiceName: 'pl-PL-ZofiaNeural',
+          displayName: 'Zofia',
+          genderLabel: 'kobiecy',
+        ),
+      ],
     ),
     AppLanguage(
       code: 'ja',
@@ -48,6 +77,13 @@ class AppLanguage {
       voiceName: 'ja-JP-NanamiNeural',
       locale: 'ja-JP',
       voiceDisplayName: 'Nanami',
+      alternativeVoices: [
+        EdgeVoiceOption(
+          voiceName: 'ja-JP-KeitaNeural',
+          displayName: 'Keita',
+          genderLabel: 'męski',
+        ),
+      ],
     ),
     AppLanguage(
       code: 'de',
@@ -102,6 +138,13 @@ class AppLanguage {
       voiceName: 'ru-RU-SvetlanaNeural',
       locale: 'ru-RU',
       voiceDisplayName: 'Svetlana',
+      alternativeVoices: [
+        EdgeVoiceOption(
+          voiceName: 'ru-RU-DmitryNeural',
+          displayName: 'Dmitry',
+          genderLabel: 'męski',
+        ),
+      ],
     ),
     AppLanguage(
       code: 'zh',
