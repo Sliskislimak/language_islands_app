@@ -3,9 +3,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:language_islands_app/core/providers/app_providers.dart';
 import 'package:language_islands_app/core/theme/app_theme.dart';
 import 'package:language_islands_app/data/datasets/hiragana_data.dart';
+import 'package:language_islands_app/data/datasets/katakana_data.dart';
+
+typedef KanaScreen = HiraganaScreen;
+
+enum KanaScript { hiragana, katakana }
 
 class HiraganaScreen extends ConsumerStatefulWidget {
-  const HiraganaScreen({super.key});
+  const HiraganaScreen({super.key, this.initialScript = KanaScript.hiragana});
+
+  final KanaScript initialScript;
 
   @override
   ConsumerState<HiraganaScreen> createState() => _HiraganaScreenState();
@@ -14,11 +21,13 @@ class HiraganaScreen extends ConsumerStatefulWidget {
 class _HiraganaScreenState extends ConsumerState<HiraganaScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
+  late KanaScript _script;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
+    _script = widget.initialScript;
   }
 
   @override
@@ -29,32 +38,90 @@ class _HiraganaScreenState extends ConsumerState<HiraganaScreen>
 
   @override
   Widget build(BuildContext context) {
+    final isKatakana = _script == KanaScript.katakana;
+    final seion = isKatakana ? KatakanaData.seionList : HiraganaData.seionList;
+    final dakuon =
+        isKatakana ? KatakanaData.dakuonList : HiraganaData.dakuonList;
+    final yoon = isKatakana ? KatakanaData.yoonList : HiraganaData.yoonList;
+
     return Scaffold(
       backgroundColor: AppTheme.bgDark,
       appBar: AppBar(
-        title: const Text(
-          'Hiragana · ひらがな',
-          style: TextStyle(color: AppTheme.textLight, fontSize: 18),
+        title: Text(
+          isKatakana ? 'Katakana · カタカナ' : 'Hiragana · ひらがな',
+          style: const TextStyle(color: AppTheme.textLight, fontSize: 18),
         ),
         backgroundColor: AppTheme.bgDark,
-        bottom: TabBar(
-          controller: _tabController,
-          indicatorColor: AppTheme.sakuraPrimary,
-          labelColor: AppTheme.sakuraPrimary,
-          unselectedLabelColor: AppTheme.textMuted,
-          tabs: const [
-            Tab(text: 'Podstawowe (46)'),
-            Tab(text: 'Dźwięczne (25)'),
-            Tab(text: 'Złożone (33)'),
-          ],
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(108),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<KanaScript>(
+                    key: const ValueKey('kana_script_segmented_button'),
+                    segments: const [
+                      ButtonSegment<KanaScript>(
+                        value: KanaScript.hiragana,
+                        label: Text('Hiragana'),
+                      ),
+                      ButtonSegment<KanaScript>(
+                        value: KanaScript.katakana,
+                        label: Text('Katakana'),
+                      ),
+                    ],
+                    selected: <KanaScript>{_script},
+                    showSelectedIcon: false,
+                    style: ButtonStyle(
+                      backgroundColor: WidgetStateProperty.resolveWith((states) {
+                        if (states.contains(WidgetState.selected)) {
+                          return AppTheme.sakuraPrimary;
+                        }
+                        return AppTheme.surface;
+                      }),
+                      foregroundColor: WidgetStateProperty.resolveWith((states) {
+                        if (states.contains(WidgetState.selected)) {
+                          return AppTheme.bgDark;
+                        }
+                        return AppTheme.textLight;
+                      }),
+                      side: const WidgetStatePropertyAll(
+                        BorderSide(color: AppTheme.surfaceBorder),
+                      ),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onSelectionChanged: (selection) {
+                      if (selection.isEmpty) return;
+                      setState(() {
+                        _script = selection.first;
+                      });
+                    },
+                  ),
+                ),
+              ),
+              TabBar(
+                controller: _tabController,
+                indicatorColor: AppTheme.sakuraPrimary,
+                labelColor: AppTheme.sakuraPrimary,
+                unselectedLabelColor: AppTheme.textMuted,
+                tabs: const [
+                  Tab(text: 'Podstawowe (46)'),
+                  Tab(text: 'Dźwięczne (25)'),
+                  Tab(text: 'Złożone (33)'),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
       body: TabBarView(
         controller: _tabController,
         children: [
-          _buildKanaGrid(HiraganaData.seionList, crossAxisCount: 5),
-          _buildKanaGrid(HiraganaData.dakuonList, crossAxisCount: 5),
-          _buildKanaGrid(HiraganaData.yoonList, crossAxisCount: 3),
+          _buildKanaGrid(seion, crossAxisCount: 5),
+          _buildKanaGrid(dakuon, crossAxisCount: 5),
+          _buildKanaGrid(yoon, crossAxisCount: 3),
         ],
       ),
     );
@@ -68,7 +135,7 @@ class _HiraganaScreenState extends ConsumerState<HiraganaScreen>
         crossAxisCount: crossAxisCount,
         crossAxisSpacing: 10,
         mainAxisSpacing: 10,
-        childAspectRatio: crossAxisCount == 3 ? 1.4 : 0.95,
+        childAspectRatio: crossAxisCount == 3 ? 1.4 : 0.8,
       ),
       itemBuilder: (context, index) {
         final item = items[index];

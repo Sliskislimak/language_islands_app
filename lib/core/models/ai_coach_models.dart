@@ -236,6 +236,7 @@ class AiCoachReport {
     this.nextSessionPlan,
     this.regressionsAnalyzed = 0,
     this.sessionsAnalyzed = 0,
+    this.languageCode,
   });
 
   final String id;
@@ -251,8 +252,36 @@ class AiCoachReport {
   final NextSessionPlan? nextSessionPlan;
   final int regressionsAnalyzed;
   final int sessionsAnalyzed;
+  final String? languageCode;
+
+  AiCoachReport copyWith({
+    String? id,
+    DateTime? createdAt,
+    String? reportType,
+    String? source,
+    String? summaryMarkdown,
+    List<String>? keyFindings,
+    NextSessionPlan? nextSessionPlan,
+    int? regressionsAnalyzed,
+    int? sessionsAnalyzed,
+    String? languageCode,
+  }) {
+    return AiCoachReport(
+      id: id ?? this.id,
+      createdAt: createdAt ?? this.createdAt,
+      reportType: reportType ?? this.reportType,
+      source: source ?? this.source,
+      summaryMarkdown: summaryMarkdown ?? this.summaryMarkdown,
+      keyFindings: keyFindings ?? this.keyFindings,
+      nextSessionPlan: nextSessionPlan ?? this.nextSessionPlan,
+      regressionsAnalyzed: regressionsAnalyzed ?? this.regressionsAnalyzed,
+      sessionsAnalyzed: sessionsAnalyzed ?? this.sessionsAnalyzed,
+      languageCode: languageCode ?? this.languageCode,
+    );
+  }
 
   Map<String, dynamic> toMap() {
+    final normalizedLang = languageCode?.trim().toLowerCase();
     return <String, dynamic>{
       'id': id,
       'createdAt': createdAt.toUtc().toIso8601String(),
@@ -263,6 +292,8 @@ class AiCoachReport {
       if (nextSessionPlan != null) 'nextSessionPlan': nextSessionPlan!.toMap(),
       'regressionsAnalyzed': regressionsAnalyzed,
       'sessionsAnalyzed': sessionsAnalyzed,
+      if (normalizedLang != null && normalizedLang.isNotEmpty)
+        'languageCode': normalizedLang,
     };
   }
 
@@ -285,6 +316,8 @@ class AiCoachReport {
         ? (DateTime.tryParse(createdAtStr)?.toUtc() ?? DateTime.now().toUtc())
         : DateTime.now().toUtc();
 
+    final rawLang = map['languageCode']?.toString().trim().toLowerCase();
+
     return AiCoachReport(
       id: (map['id']?.toString().trim().isNotEmpty == true)
           ? map['id'].toString().trim()
@@ -301,6 +334,7 @@ class AiCoachReport {
       nextSessionPlan: plan,
       regressionsAnalyzed: _parseInt(map['regressionsAnalyzed']).clamp(0, 100000),
       sessionsAnalyzed: _parseInt(map['sessionsAnalyzed']).clamp(0, 100000),
+      languageCode: (rawLang != null && rawLang.isNotEmpty) ? rawLang : null,
     );
   }
 }

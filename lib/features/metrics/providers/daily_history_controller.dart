@@ -3,6 +3,7 @@ import 'package:language_islands_app/core/models/daily_sentence_entry.dart';
 import 'package:language_islands_app/core/models/user_metrics.dart';
 import 'package:language_islands_app/core/providers/app_providers.dart';
 import 'package:language_islands_app/features/collections/providers/collections_controller.dart';
+import 'package:language_islands_app/features/collections/providers/language_settings_controller.dart';
 import 'package:language_islands_app/features/metrics/providers/metrics_controller.dart';
 
 class DailyHistoryState {
@@ -15,6 +16,7 @@ class DailyHistoryState {
     required this.totalRepsOnDay,
     required this.totalSecondsOnDay,
     required this.allDatesWithData,
+    this.activeLanguageCode = 'ja',
   });
 
   final DateTime selectedDate;
@@ -25,6 +27,7 @@ class DailyHistoryState {
   final int totalRepsOnDay;
   final int totalSecondsOnDay;
   final List<String> allDatesWithData;
+  final String activeLanguageCode;
 
   String get selectedDateKey => UserMetrics.dateKey(selectedDate);
 
@@ -75,28 +78,50 @@ class DailyHistoryController extends AsyncNotifier<DailyHistoryState> {
   @override
   Future<DailyHistoryState> build() async {
     final metricsRepo = ref.watch(userMetricsRepositoryProvider);
+    final rawActiveLang =
+        ref.watch(defaultTargetLanguageProvider).valueOrNull ?? 'ja';
+    final activeLang = rawActiveLang.trim().toLowerCase().isEmpty
+        ? 'ja'
+        : rawActiveLang.trim().toLowerCase();
     final metrics = await metricsRepo.loadMetrics();
-    return _buildStateForDate(_currentSelectedDate, metrics);
+    return _buildStateForDate(_currentSelectedDate, metrics, activeLang);
+  }
+
+  String _currentActiveLang() {
+    final raw = ref.read(defaultTargetLanguageProvider).valueOrNull ?? 'ja';
+    final normalized = raw.trim().toLowerCase();
+    return normalized.isEmpty ? 'ja' : normalized;
   }
 
   Future<DailyHistoryState> _buildStateForDate(
     DateTime date,
     UserMetrics metrics,
+    String activeLang,
   ) async {
     final dateKey = UserMetrics.dateKey(date);
-    var entries = List<DailySentenceEntry>.from(
+    final collections =
+        ref.read(collectionsControllerProvider).valueOrNull ?? const [];
+
+    final sentenceLangById = <String, String>{};
+    for (final col in collections) {
+      final colLang = col.effectiveTargetLanguage.trim().toLowerCase();
+      for (final s in col.sentences) {
+        sentenceLangById[s.id] = colLang;
+      }
+    }
+
+    var allEntries = List<DailySentenceEntry>.from(
       metrics.sentenceEntriesOn(dateKey),
     );
 
     // Fallback: If no explicit daily entries exist for this date, but sentence IDs were practiced,
     // look them up from collections to reconstruct entries.
-    if (entries.isEmpty) {
+    if (allEntries.isEmpty) {
       final practicedIds = metrics.dailyPracticedSentenceIds[dateKey] ?? const [];
       if (practicedIds.isNotEmpty) {
-        final collections =
-            await ref.watch(collectionsControllerProvider.future);
         final map = <String, DailySentenceEntry>{};
         for (final col in collections) {
+          final colLang = col.effectiveTargetLanguage.trim().toLowerCase();
           for (final s in col.sentences) {
             if (practicedIds.contains(s.id)) {
               map[s.id] = DailySentenceEntry(
@@ -107,16 +132,38 @@ class DailyHistoryController extends AsyncNotifier<DailyHistoryState> {
                 mode: s.speakingScore > 0 ? 'Active Recall' : 'Shadowing',
                 reps: s.totalReps,
                 timestamp: date,
+                languageCode: colLang,
               );
             }
           }
         }
-        entries = map.values.toList();
+        allEntries = map.values.toList();
       }
     }
 
+    // Wywnioskuj język dnia dla wstecznej kompatybilności starych notatek/ocen.
+    final entryLangCounts = <String, int>{};
+    final filteredEntries = <DailySentenceEntry>[];
+    for (final entry in allEntries) {
+      final resolvedLang = (entry.languageCode?.trim().toLowerCase().isNotEmpty ??
+              false)
+          ? entry.languageCode!.trim().toLowerCase()
+          : (sentenceLangById[entry.sentenceId] ?? activeLang);
+      entryLangCounts[resolvedLang] = (entryLangCounts[resolvedLang] ?? 0) + 1;
+      if (resolvedLang == activeLang) {
+        filteredEntries.add(entry);
+      }
+    }
+
+    String? inferredDayLanguage;
+    if (entryLangCounts.isNotEmpty) {
+      final sortedLangs = entryLangCounts.entries.toList()
+        ..sort((a, b) => b.value.compareTo(a.value));
+      inferredDayLanguage = sortedLangs.first.key;
+    }
+
     // Sort entries by timestamp descending
-    entries.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+    filteredEntries.sort((a, b) => b.timestamp.compareTo(a.timestamp));
 
     final datesWithData = metrics.allRecordedDates;
     final todayKey = UserMetrics.todayKey();
@@ -127,12 +174,21 @@ class DailyHistoryController extends AsyncNotifier<DailyHistoryState> {
     return DailyHistoryState(
       selectedDate: date,
       metrics: metrics,
-      sentenceEntries: entries,
-      dayRating: metrics.dayRatingOn(dateKey),
-      dayNote: metrics.noteOn(dateKey),
+      sentenceEntries: filteredEntries,
+      dayRating: metrics.ratingForDay(
+        dateKey,
+        activeLang,
+        inferredDayLanguage: inferredDayLanguage,
+      ),
+      dayNote: metrics.noteForDay(
+        dateKey,
+        activeLang,
+        inferredDayLanguage: inferredDayLanguage,
+      ),
       totalRepsOnDay: metrics.repsOn(dateKey),
       totalSecondsOnDay: metrics.secondsOn(dateKey),
       allDatesWithData: datesWithData,
+      activeLanguageCode: activeLang,
     );
   }
 
@@ -142,7 +198,11 @@ class DailyHistoryController extends AsyncNotifier<DailyHistoryState> {
     state = await AsyncValue.guard(() async {
       final metrics =
           await ref.read(userMetricsRepositoryProvider).loadMetrics();
-      return _buildStateForDate(_currentSelectedDate, metrics);
+      return _buildStateForDate(
+        _currentSelectedDate,
+        metrics,
+        _currentActiveLang(),
+      );
     });
   }
 
@@ -161,13 +221,18 @@ class DailyHistoryController extends AsyncNotifier<DailyHistoryState> {
     if (current == null) return;
 
     final dateKey = current.selectedDateKey;
+    final activeLang = current.activeLanguageCode;
     final targetStars = current.dayRating == stars ? 0 : stars.clamp(0, 5);
     final repo = ref.read(userMetricsRepositoryProvider);
-    await repo.saveDayRating(dateKey: dateKey, stars: targetStars);
+    await repo.saveDayRating(
+      dateKey: dateKey,
+      stars: targetStars,
+      languageCode: activeLang,
+    );
 
     final refreshedMetrics = await repo.loadMetrics();
     state = AsyncValue.data(
-      await _buildStateForDate(current.selectedDate, refreshedMetrics),
+      await _buildStateForDate(current.selectedDate, refreshedMetrics, activeLang),
     );
     ref.invalidate(metricsControllerProvider);
   }
@@ -177,12 +242,17 @@ class DailyHistoryController extends AsyncNotifier<DailyHistoryState> {
     if (current == null) return;
 
     final dateKey = current.selectedDateKey;
+    final activeLang = current.activeLanguageCode;
     final repo = ref.read(userMetricsRepositoryProvider);
-    await repo.saveDailyNote(dateKey: dateKey, note: note.trim());
+    await repo.saveDailyNote(
+      dateKey: dateKey,
+      note: note.trim(),
+      languageCode: activeLang,
+    );
 
     final refreshedMetrics = await repo.loadMetrics();
     state = AsyncValue.data(
-      await _buildStateForDate(current.selectedDate, refreshedMetrics),
+      await _buildStateForDate(current.selectedDate, refreshedMetrics, activeLang),
     );
     ref.invalidate(metricsControllerProvider);
   }
@@ -192,7 +262,11 @@ class DailyHistoryController extends AsyncNotifier<DailyHistoryState> {
     state = await AsyncValue.guard(() async {
       final metrics =
           await ref.read(userMetricsRepositoryProvider).loadMetrics();
-      return _buildStateForDate(_currentSelectedDate, metrics);
+      return _buildStateForDate(
+        _currentSelectedDate,
+        metrics,
+        _currentActiveLang(),
+      );
     });
   }
 }

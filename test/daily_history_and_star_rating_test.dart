@@ -223,7 +223,10 @@ void main() {
 
       expect(find.text('Zapisano'), findsOneWidget);
       await tester.pump(const Duration(seconds: 3));
-      expect(fakeRepo.currentMetrics.noteOn(testDateKey), 'Zaktualizowana notatka wieczorem.');
+      expect(
+        fakeRepo.currentMetrics.noteForDay(testDateKey, 'ja'),
+        'Zaktualizowana notatka wieczorem.',
+      );
     });
   });
 }
@@ -241,17 +244,39 @@ class _InMemoryMetricsRepository extends UserMetricsRepository {
   }
 
   @override
-  Future<void> saveDayRating({required String dateKey, required int stars}) async {
-    final nextRatings = Map<String, int>.from(_metrics.dailyDayRatings);
-    nextRatings[dateKey] = stars;
-    _metrics = _metrics.copyWith(dailyDayRatings: nextRatings);
+  Future<void> saveDayRating({
+    required String dateKey,
+    required int stars,
+    String? languageCode,
+  }) async {
+    if (languageCode != null && languageCode.trim().isNotEmpty) {
+      final nextByLang =
+          Map<String, int>.from(_metrics.dailyDayRatingsByLanguage);
+      nextByLang[UserMetrics.languageDateKey(languageCode, dateKey)] = stars;
+      _metrics = _metrics.copyWith(dailyDayRatingsByLanguage: nextByLang);
+    } else {
+      final nextRatings = Map<String, int>.from(_metrics.dailyDayRatings);
+      nextRatings[dateKey] = stars;
+      _metrics = _metrics.copyWith(dailyDayRatings: nextRatings);
+    }
   }
 
   @override
-  Future<void> saveDailyNote({required String dateKey, required String note}) async {
-    final nextNotes = Map<String, String>.from(_metrics.dailyNotes);
-    nextNotes[dateKey] = note;
-    _metrics = _metrics.copyWith(dailyNotes: nextNotes);
+  Future<void> saveDailyNote({
+    required String dateKey,
+    required String note,
+    String? languageCode,
+  }) async {
+    if (languageCode != null && languageCode.trim().isNotEmpty) {
+      final nextByLang =
+          Map<String, String>.from(_metrics.dailyNotesByLanguage);
+      nextByLang[UserMetrics.languageDateKey(languageCode, dateKey)] = note;
+      _metrics = _metrics.copyWith(dailyNotesByLanguage: nextByLang);
+    } else {
+      final nextNotes = Map<String, String>.from(_metrics.dailyNotes);
+      nextNotes[dateKey] = note;
+      _metrics = _metrics.copyWith(dailyNotes: nextNotes);
+    }
   }
 
   @override
@@ -261,6 +286,7 @@ class _InMemoryMetricsRepository extends UserMetricsRepository {
     required String sourceText,
     required int stars,
     String? mode,
+    String? languageCode,
     DateTime? now,
   }) async {
     final effectiveDate = now ?? DateTime.now();
@@ -276,6 +302,7 @@ class _InMemoryMetricsRepository extends UserMetricsRepository {
         mode: mode,
         reps: 0,
         timestamp: effectiveDate,
+        languageCode: languageCode,
       ),
     );
     nextEntries[today] = list;
@@ -289,6 +316,7 @@ class _InMemoryMetricsRepository extends UserMetricsRepository {
     String? targetText,
     String? sourceText,
     String? mode,
+    String? languageCode,
     DateTime? now,
   }) async {
     final effectiveDate = now ?? DateTime.now();

@@ -97,6 +97,7 @@ class _FakeUserMetricsRepository extends UserMetricsRepository {
     required String sourceText,
     required int stars,
     String? mode,
+    String? languageCode,
     DateTime? now,
   }) async {}
 
@@ -107,6 +108,7 @@ class _FakeUserMetricsRepository extends UserMetricsRepository {
     String? targetText,
     String? sourceText,
     String? mode,
+    String? languageCode,
     DateTime? now,
   }) async {}
 

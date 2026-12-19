@@ -215,6 +215,7 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
       uniqueSentencesPracticed: _sessionPracticedIds.length,
       ratingEvents: List<RatingChangeEvent>.from(_sessionRatingEvents),
       selfAssessment: selfAssessment,
+      languageCode: current.collection.effectiveTargetLanguage.trim().toLowerCase(),
     );
 
     try {
@@ -368,31 +369,29 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
             ? _replaceSentenceInSessionCollection(current.collection, updated)
             : (await repo.getById(current.collection.id) ?? current.collection);
 
+    final ownerCol = ownerCollectionId == current.collection.id
+        ? current.collection
+        : await repo.getById(ownerCollectionId);
+    final effectiveLang = (ownerCol?.effectiveTargetLanguage ??
+            current.collection.effectiveTargetLanguage)
+        .trim()
+        .toLowerCase();
+
+    RatingChangeEvent? recordedEvent;
     if (clamped != previousStars) {
-      _sessionRatingEvents.add(
-        RatingChangeEvent(
-          timestamp: DateTime.now().toUtc(),
-          collectionId: ownerCollectionId,
-          sentenceId: sentence.id,
-          sentenceTargetText: sentence.targetText,
-          mode: _modeKey(current.mode),
-          previousStars: previousStars,
-          newStars: clamped,
-        ),
+      recordedEvent = RatingChangeEvent(
+        timestamp: DateTime.now().toUtc(),
+        collectionId: ownerCollectionId,
+        sentenceId: sentence.id,
+        sentenceTargetText: sentence.targetText,
+        mode: _modeKey(current.mode),
+        previousStars: previousStars,
+        newStars: clamped,
+        languageCode: effectiveLang,
       );
+      _sessionRatingEvents.add(recordedEvent);
     }
     _sessionPracticedIds.add(sentence.id);
-
-    if (current.mode == PracticeMode.recall) {
-      await _logSpeakingRating(sentence.id, clamped);
-    }
-    await _logSentenceRating(
-      sentence: sentence,
-      stars: clamped,
-      mode: current.mode == PracticeMode.shadowing
-          ? 'Shadowing'
-          : 'Active Recall',
-    );
 
     var practiced = Set<String>.from(current.sessionPracticedSentenceIds);
     practiced.add(sentence.id);
@@ -411,6 +410,28 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     );
     ref.invalidate(collectionsControllerProvider);
     ref.invalidate(metricsControllerProvider);
+
+    if (recordedEvent != null) {
+      try {
+        await ref
+            .read(ratingHistoryRepositoryProvider)
+            .recordEvent(recordedEvent);
+      } catch (_) {
+        // Błąd dyskowy nie może blokować oceny fiszki.
+      }
+    }
+
+    if (current.mode == PracticeMode.recall) {
+      await _logSpeakingRating(sentence.id, clamped);
+    }
+    await _logSentenceRating(
+      sentence: sentence,
+      stars: clamped,
+      mode: current.mode == PracticeMode.shadowing
+          ? 'Shadowing'
+          : 'Active Recall',
+      languageCode: effectiveLang,
+    );
   }
 
   Future<void> updateSentenceNotes(String sentenceId, String? notes) async {
@@ -1476,6 +1497,8 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     String? mode,
   }) async {
     try {
+      final langCode =
+          state?.collection.effectiveTargetLanguage.trim().toLowerCase();
       await ref
           .read(userMetricsRepositoryProvider)
           .logRepetition(
@@ -1484,6 +1507,7 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
             targetText: targetText,
             sourceText: sourceText,
             mode: mode,
+            languageCode: langCode,
           );
       ref.invalidate(metricsControllerProvider);
     } on Object {
@@ -1495,6 +1519,7 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     required Sentence sentence,
     required int stars,
     required String mode,
+    String? languageCode,
   }) async {
     try {
       await ref
@@ -1505,6 +1530,7 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
             sourceText: sentence.sourceText,
             stars: stars,
             mode: mode,
+            languageCode: languageCode,
           );
       ref.invalidate(metricsControllerProvider);
     } on Object {

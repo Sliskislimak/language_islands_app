@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:language_islands_app/core/models/app_language.dart';
 import 'package:language_islands_app/core/models/daily_sentence_entry.dart';
 import 'package:language_islands_app/core/theme/app_theme.dart';
+import 'package:language_islands_app/features/collections/providers/language_settings_controller.dart';
 import 'package:language_islands_app/features/metrics/providers/daily_history_controller.dart';
 
 class DailyHistoryScreen extends ConsumerStatefulWidget {
@@ -44,8 +46,9 @@ class _DailyHistoryScreenState extends ConsumerState<DailyHistoryScreen> {
   }
 
   void _syncNoteFromState(DailyHistoryState state) {
-    if (_lastLoadedDateKey != state.selectedDateKey) {
-      _lastLoadedDateKey = state.selectedDateKey;
+    final stateKey = '${state.activeLanguageCode}:${state.selectedDateKey}';
+    if (_lastLoadedDateKey != stateKey) {
+      _lastLoadedDateKey = stateKey;
       _noteController.text = state.dayNote;
       _noteSavedFeedback = false;
     }
@@ -99,14 +102,48 @@ class _DailyHistoryScreenState extends ConsumerState<DailyHistoryScreen> {
   @override
   Widget build(BuildContext context) {
     final historyAsync = ref.watch(dailyHistoryControllerProvider);
+    final rawActiveLang =
+        ref.watch(defaultTargetLanguageProvider).valueOrNull ?? 'ja';
+    final activeLang = rawActiveLang.trim().toLowerCase().isEmpty
+        ? 'ja'
+        : rawActiveLang.trim().toLowerCase();
+    final langObj = AppLanguage.fromCode(activeLang);
+    final langBadge = langObj != null
+        ? '${langObj.flagEmoji} ${langObj.code.toUpperCase()}'
+        : activeLang.toUpperCase();
 
     return Scaffold(
       backgroundColor: AppTheme.bgDark,
       appBar: AppBar(
         backgroundColor: AppTheme.bgDark,
-        title: const Text(
-          'Historia i Dziennik Dnia',
-          style: TextStyle(color: AppTheme.textLight, fontSize: 18),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Flexible(
+              child: Text(
+                'Historia i Dziennik Dnia',
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: AppTheme.textLight, fontSize: 18),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: AppTheme.surface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppTheme.surfaceBorder),
+              ),
+              child: Text(
+                langBadge,
+                style: const TextStyle(
+                  color: AppTheme.sakuraPrimary,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
         ),
         actions: [
           historyAsync.whenOrNull(

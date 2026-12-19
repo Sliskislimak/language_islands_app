@@ -14,6 +14,7 @@ class AiCoachContextBuilder {
     required List<CompletedSessionLog> logs,
     required List<SentenceCollection> collections,
     AccentIdol? activeIdol,
+    String? activeLanguageCode,
     int daysWindow = 14,
     int maxSessions = 30,
     int maxWeakCandidates = 50,
@@ -22,8 +23,47 @@ class AiCoachContextBuilder {
     final referenceNow = (now ?? DateTime.now().toUtc()).toUtc();
     final cutoff = referenceNow.subtract(Duration(days: daysWindow));
 
+    final normalizedActiveLang = activeLanguageCode?.trim().toLowerCase();
+    final filterByLang =
+        normalizedActiveLang != null && normalizedActiveLang.isNotEmpty;
+
+    final collectionLangById = <String, String>{
+      for (final col in collections)
+        col.id: col.effectiveTargetLanguage.trim().toLowerCase(),
+    };
+
+    final scopedCollections = filterByLang
+        ? collections
+            .where(
+              (c) =>
+                  c.effectiveTargetLanguage.trim().toLowerCase() ==
+                  normalizedActiveLang,
+            )
+            .toList()
+        : collections;
+
+    bool matchesLogLanguage(CompletedSessionLog log) {
+      if (!filterByLang) return true;
+      final explicit = log.languageCode?.trim().toLowerCase();
+      if (explicit != null && explicit.isNotEmpty) {
+        return explicit == normalizedActiveLang;
+      }
+      if (log.collectionIds.isNotEmpty) {
+        for (final colId in log.collectionIds) {
+          final colLang = collectionLangById[colId];
+          if (colLang == normalizedActiveLang) return true;
+        }
+        final hasAnyKnown =
+            log.collectionIds.any((id) => collectionLangById.containsKey(id));
+        if (hasAnyKnown) return false;
+      }
+      return false;
+    }
+
     final filteredLogs = logs
-        .where((l) => !l.startedAt.toUtc().isBefore(cutoff))
+        .where(
+          (l) => !l.startedAt.toUtc().isBefore(cutoff) && matchesLogLanguage(l),
+        )
         .toList()
       ..sort((a, b) => b.startedAt.compareTo(a.startedAt));
     final recentSessions = filteredLogs.take(maxSessions).toList();
@@ -56,7 +96,7 @@ class AiCoachContextBuilder {
     }
 
     // Zbiorcze statystyki kolekcji (bez ścieżek audio).
-    final collectionSummaries = collections.map((col) {
+    final collectionSummaries = scopedCollections.map((col) {
       final total = col.sentences.length;
       final masteredShadowing =
           col.sentences.where((s) => s.comprehensionScore >= 5).length;
@@ -80,7 +120,7 @@ class AiCoachContextBuilder {
     // Kandydaci słabych zdań posortowani wg priorytetu:
     // 1. zdania z regresją, 2. ocena < 4★, 3. najmniejsze totalReps.
     final candidates = <_WeakCandidate>[];
-    for (final col in collections) {
+    for (final col in scopedCollections) {
       for (final s in col.sentences) {
         final hasRegression = regressedSentenceIds.contains(s.id);
         final minScore = s.comprehensionScore < s.speakingScore
@@ -134,9 +174,16 @@ class AiCoachContextBuilder {
         )
         .toList();
 
+    final effectiveIdol = (activeIdol != null &&
+            (!filterByLang ||
+                activeIdol.languageCode.trim().toLowerCase() ==
+                    normalizedActiveLang))
+        ? activeIdol
+        : null;
+
     Map<String, dynamic>? idolContext;
-    if (activeIdol != null) {
-      final safeBookmarks = activeIdol.clipBookmarks
+    if (effectiveIdol != null) {
+      final safeBookmarks = effectiveIdol.clipBookmarks
           .map((bm) {
             final safeRelPath = _sanitizeRelativeClipPath(bm.clipRelativePath);
             return <String, dynamic>{
@@ -154,16 +201,17 @@ class AiCoachContextBuilder {
           .toList();
 
       idolContext = <String, dynamic>{
-        'id': activeIdol.id,
-        'name': activeIdol.name,
-        'languageCode': activeIdol.languageCode,
-        'blindSpots': activeIdol.blindSpots,
+        'id': effectiveIdol.id,
+        'name': effectiveIdol.name,
+        'languageCode': effectiveIdol.languageCode,
+        'blindSpots': effectiveIdol.blindSpots,
         'clipBookmarks': safeBookmarks,
       };
     }
 
     return <String, dynamic>{
       'generatedAt': referenceNow.toIso8601String(),
+      if (filterByLang) 'activeLanguage': normalizedActiveLang,
       'windowDays': daysWindow,
       'summary': <String, dynamic>{
         'sessionsCount': recentSessions.length,

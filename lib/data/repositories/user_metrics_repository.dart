@@ -30,9 +30,15 @@ class UserMetricsRepository {
     String? targetText,
     String? sourceText,
     String? mode,
+    String? languageCode,
     DateTime? now,
   }) {
     if (count <= 0) return Future.value();
+    final normalizedLang = languageCode?.trim().toLowerCase();
+    final effectiveLang =
+        (normalizedLang != null && normalizedLang.isNotEmpty)
+            ? normalizedLang
+            : null;
     return _enqueue(() async {
       final current = _cache ?? await _readFromDisk();
       final effectiveDate = now ?? DateTime.now();
@@ -65,6 +71,7 @@ class UserMetricsRepository {
             sourceText: sourceText ?? existing.sourceText,
             mode: mode ?? existing.mode,
             timestamp: effectiveDate,
+            languageCode: effectiveLang ?? existing.languageCode,
           );
         } else {
           entries.add(
@@ -76,6 +83,7 @@ class UserMetricsRepository {
               mode: mode,
               reps: count,
               timestamp: effectiveDate,
+              languageCode: effectiveLang,
             ),
           );
         }
@@ -99,11 +107,17 @@ class UserMetricsRepository {
     required String sourceText,
     required int stars,
     String? mode,
+    String? languageCode,
     DateTime? now,
   }) {
     final id = sentenceId.trim();
     if (id.isEmpty) return Future.value();
     final clamped = stars.clamp(0, 5);
+    final normalizedLang = languageCode?.trim().toLowerCase();
+    final effectiveLang =
+        (normalizedLang != null && normalizedLang.isNotEmpty)
+            ? normalizedLang
+            : null;
     return _enqueue(() async {
       final current = _cache ?? await _readFromDisk();
       final effectiveDate = now ?? DateTime.now();
@@ -130,6 +144,7 @@ class UserMetricsRepository {
           stars: clamped,
           mode: mode ?? existing.mode,
           timestamp: effectiveDate,
+          languageCode: effectiveLang ?? existing.languageCode,
         );
       } else {
         entries.add(
@@ -141,6 +156,7 @@ class UserMetricsRepository {
             mode: mode,
             reps: 0,
             timestamp: effectiveDate,
+            languageCode: effectiveLang,
           ),
         );
       }
@@ -158,13 +174,24 @@ class UserMetricsRepository {
   Future<void> saveDayRating({
     required String dateKey,
     required int stars,
+    String? languageCode,
   }) {
+    final normalizedLang = languageCode?.trim().toLowerCase();
     return _enqueue(() async {
       final current = _cache ?? await _readFromDisk();
-      final nextRatings = Map<String, int>.from(current.dailyDayRatings);
-      nextRatings[dateKey] = stars.clamp(0, 5);
-
-      final updated = current.copyWith(dailyDayRatings: nextRatings);
+      final clamped = stars.clamp(0, 5);
+      final UserMetrics updated;
+      if (normalizedLang != null && normalizedLang.isNotEmpty) {
+        final nextByLang =
+            Map<String, int>.from(current.dailyDayRatingsByLanguage);
+        nextByLang[UserMetrics.languageDateKey(normalizedLang, dateKey)] =
+            clamped;
+        updated = current.copyWith(dailyDayRatingsByLanguage: nextByLang);
+      } else {
+        final nextRatings = Map<String, int>.from(current.dailyDayRatings);
+        nextRatings[dateKey] = clamped;
+        updated = current.copyWith(dailyDayRatings: nextRatings);
+      }
       await _writeToDisk(updated);
       _cache = updated;
     });
@@ -173,13 +200,22 @@ class UserMetricsRepository {
   Future<void> saveDailyNote({
     required String dateKey,
     required String note,
+    String? languageCode,
   }) {
+    final normalizedLang = languageCode?.trim().toLowerCase();
     return _enqueue(() async {
       final current = _cache ?? await _readFromDisk();
-      final nextNotes = Map<String, String>.from(current.dailyNotes);
-      nextNotes[dateKey] = note;
-
-      final updated = current.copyWith(dailyNotes: nextNotes);
+      final UserMetrics updated;
+      if (normalizedLang != null && normalizedLang.isNotEmpty) {
+        final nextByLang =
+            Map<String, String>.from(current.dailyNotesByLanguage);
+        nextByLang[UserMetrics.languageDateKey(normalizedLang, dateKey)] = note;
+        updated = current.copyWith(dailyNotesByLanguage: nextByLang);
+      } else {
+        final nextNotes = Map<String, String>.from(current.dailyNotes);
+        nextNotes[dateKey] = note;
+        updated = current.copyWith(dailyNotes: nextNotes);
+      }
       await _writeToDisk(updated);
       _cache = updated;
     });

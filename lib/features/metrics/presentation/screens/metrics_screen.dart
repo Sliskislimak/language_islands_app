@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:language_islands_app/core/models/app_language.dart';
 import 'package:language_islands_app/core/theme/app_theme.dart';
+import 'package:language_islands_app/features/collections/providers/language_settings_controller.dart';
 import 'package:language_islands_app/features/info/presentation/screens/study_plans_screen.dart';
 import 'package:language_islands_app/features/metrics/domain/level_calculator.dart';
 import 'package:language_islands_app/features/metrics/presentation/screens/daily_history_screen.dart';
@@ -12,14 +14,48 @@ class MetricsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final metricsAsync = ref.watch(metricsControllerProvider);
+    final rawActiveLang =
+        ref.watch(defaultTargetLanguageProvider).valueOrNull ?? 'ja';
+    final activeLang = rawActiveLang.trim().toLowerCase().isEmpty
+        ? 'ja'
+        : rawActiveLang.trim().toLowerCase();
+    final langObj = AppLanguage.fromCode(activeLang);
+    final langBadge = langObj != null
+        ? '${langObj.flagEmoji} ${langObj.name}'
+        : activeLang.toUpperCase();
 
     return Scaffold(
       backgroundColor: AppTheme.bgDark,
       appBar: AppBar(
         backgroundColor: AppTheme.bgDark,
-        title: const Text(
-          'Biegłość',
-          style: TextStyle(color: AppTheme.textLight, fontSize: 18),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Biegłość',
+              style: TextStyle(color: AppTheme.textLight, fontSize: 18),
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: AppTheme.surface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppTheme.surfaceBorder),
+                ),
+                child: Text(
+                  langBadge,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AppTheme.sakuraPrimary,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
         actions: [
           IconButton(

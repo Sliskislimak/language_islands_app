@@ -8,6 +8,7 @@ import 'package:language_islands_app/core/models/sentence_collection.dart';
 import 'package:language_islands_app/core/theme/app_theme.dart';
 import 'package:language_islands_app/data/datasets/cyrillic_data.dart';
 import 'package:language_islands_app/features/collections/providers/collections_controller.dart';
+import 'package:language_islands_app/features/collections/providers/language_settings_controller.dart';
 import 'package:language_islands_app/features/cyrillic/presentation/screens/cyrillic_screen.dart';
 import 'package:language_islands_app/features/kanji/providers/kanji_controller.dart';
 import 'package:language_islands_app/features/main/presentation/main_navigation_screen.dart';
@@ -69,6 +70,12 @@ class _WidgetRefFake implements WidgetRef {
 
   @override
   T watch<T>(ProviderListenable<T> provider) => container.read(provider);
+}
+
+class _FakeRussianTargetLanguageController
+    extends DefaultTargetLanguageController {
+  @override
+  Future<String> build() async => 'ru';
 }
 
 void main() {
@@ -157,6 +164,8 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            defaultTargetLanguageProvider
+                .overrideWith(_FakeRussianTargetLanguageController.new),
             collectionsControllerProvider
                 .overrideWith(_FakeCollectionsController.new),
             kanjiControllerProvider.overrideWith(_FakeKanjiController.new),

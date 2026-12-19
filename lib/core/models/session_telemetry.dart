@@ -10,6 +10,7 @@ class RatingChangeEvent {
     required this.mode,
     required this.previousStars,
     required this.newStars,
+    this.languageCode,
   });
 
   final DateTime timestamp;
@@ -21,6 +22,7 @@ class RatingChangeEvent {
   final String mode;
   final int previousStars;
   final int newStars;
+  final String? languageCode;
 
   int get delta => newStars - previousStars;
 
@@ -37,6 +39,7 @@ class RatingChangeEvent {
     String? mode,
     int? previousStars,
     int? newStars,
+    String? languageCode,
   }) {
     return RatingChangeEvent(
       timestamp: timestamp ?? this.timestamp,
@@ -46,10 +49,12 @@ class RatingChangeEvent {
       mode: mode ?? this.mode,
       previousStars: previousStars ?? this.previousStars,
       newStars: newStars ?? this.newStars,
+      languageCode: languageCode ?? this.languageCode,
     );
   }
 
   Map<String, dynamic> toMap() {
+    final normalizedLang = languageCode?.trim().toLowerCase();
     return <String, dynamic>{
       'timestamp': timestamp.toUtc().toIso8601String(),
       'collectionId': collectionId,
@@ -60,12 +65,15 @@ class RatingChangeEvent {
       'newStars': newStars,
       'delta': delta,
       'isRegression': isRegression,
+      if (normalizedLang != null && normalizedLang.isNotEmpty)
+        'languageCode': normalizedLang,
     };
   }
 
   factory RatingChangeEvent.fromMap(Map<String, dynamic> map) {
     final prev = _asInt(map['previousStars']).clamp(0, 5);
     final next = _asInt(map['newStars']).clamp(0, 5);
+    final rawLang = _asNullableString(map['languageCode'])?.toLowerCase();
     return RatingChangeEvent(
       timestamp: _asDateTime(map['timestamp']) ?? DateTime.now().toUtc(),
       collectionId: _asString(map['collectionId']),
@@ -74,6 +82,7 @@ class RatingChangeEvent {
       mode: _normalizeMode(_asString(map['mode'])),
       previousStars: prev,
       newStars: next,
+      languageCode: rawLang,
     );
   }
 
@@ -157,6 +166,7 @@ class CompletedSessionLog {
     this.uniqueSentencesPracticed = 0,
     this.ratingEvents = const [],
     this.selfAssessment,
+    this.languageCode,
   });
 
   final String sessionId;
@@ -170,6 +180,7 @@ class CompletedSessionLog {
   final int uniqueSentencesPracticed;
   final List<RatingChangeEvent> ratingEvents;
   final SessionSelfAssessment? selfAssessment;
+  final String? languageCode;
 
   int get regressionsCount =>
       ratingEvents.where((event) => event.isRegression).length;
@@ -194,6 +205,7 @@ class CompletedSessionLog {
     List<RatingChangeEvent>? ratingEvents,
     SessionSelfAssessment? selfAssessment,
     bool clearSelfAssessment = false,
+    String? languageCode,
   }) {
     return CompletedSessionLog(
       sessionId: sessionId ?? this.sessionId,
@@ -210,10 +222,12 @@ class CompletedSessionLog {
       selfAssessment: clearSelfAssessment
           ? null
           : (selfAssessment ?? this.selfAssessment),
+      languageCode: languageCode ?? this.languageCode,
     );
   }
 
   Map<String, dynamic> toMap() {
+    final normalizedLang = languageCode?.trim().toLowerCase();
     return <String, dynamic>{
       'sessionId': sessionId,
       'startedAt': startedAt.toUtc().toIso8601String(),
@@ -227,6 +241,8 @@ class CompletedSessionLog {
           uniqueSentencesPracticed < 0 ? 0 : uniqueSentencesPracticed,
       'ratingEvents': ratingEvents.map((e) => e.toMap()).toList(),
       if (selfAssessment != null) 'selfAssessment': selfAssessment!.toMap(),
+      if (normalizedLang != null && normalizedLang.isNotEmpty)
+        'languageCode': normalizedLang,
     };
   }
 
@@ -270,6 +286,7 @@ class CompletedSessionLog {
           _asInt(map['uniqueSentencesPracticed']).clamp(0, 100000),
       ratingEvents: events,
       selfAssessment: assessment,
+      languageCode: _asNullableString(map['languageCode'])?.toLowerCase(),
     );
   }
 

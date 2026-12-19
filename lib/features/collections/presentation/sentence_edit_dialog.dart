@@ -7,6 +7,7 @@ import 'package:language_islands_app/core/models/sentence.dart';
 import 'package:language_islands_app/core/services/audio_playback_service.dart';
 import 'package:language_islands_app/core/services/audio_recording_service.dart';
 import 'package:language_islands_app/core/theme/app_theme.dart';
+import 'package:language_islands_app/features/practice/presentation/widgets/sentence_history_sheet.dart';
 
 /// Dialog to add a new flashcard or edit an existing one, including bilingual voice recordings.
 class SentenceEditDialog extends StatefulWidget {
@@ -1047,6 +1048,37 @@ class _SentenceEditDialogState extends State<SentenceEditDialog> {
                   ),
                 ),
 
+                if (widget.sentence != null) ...[
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('sentence_edit_history_button'),
+                      onPressed: () => showSentenceHistorySheet(
+                        context,
+                        sentence: widget.sentence!,
+                        collectionId: widget.collectionId,
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.textLight,
+                        side: const BorderSide(color: AppTheme.surfaceBorder),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                      ),
+                      icon: const Icon(
+                        Icons.history_rounded,
+                        size: 16,
+                        color: AppTheme.sakuraPrimary,
+                      ),
+                      label: Text(
+                        'Historia i powtórzenia (${widget.sentence!.totalReps})',
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 16),
                 // Footer buttons
                 Row(

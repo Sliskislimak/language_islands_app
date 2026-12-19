@@ -382,6 +382,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 36),
               children: [
+                _buildActiveLanguageSection(
+                  activeLangCode: defaultTarget,
+                  unlockedLanguages: unlockedLanguages,
+                  settings: settings,
+                ),
+                const SizedBox(height: 16),
                 _buildFeatureFlagsSection(settings),
                 const SizedBox(height: 16),
                 _buildTargetTtsSection(settings, unlockedLanguages),
@@ -393,6 +399,66 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 _buildOracleSection(),
               ],
             ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Sekcja 0: Aktywny język nauki (Active Language Workspace)
+  // ---------------------------------------------------------------------------
+
+  Widget _buildActiveLanguageSection({
+    required String activeLangCode,
+    required List<AppLanguage> unlockedLanguages,
+    required AppSettings settings,
+  }) {
+    final normalizedActive = activeLangCode.trim().toLowerCase();
+    final languages = unlockedLanguages.isNotEmpty
+        ? unlockedLanguages
+        : AppLanguage.supportedLanguages;
+
+    return _SettingsCard(
+      title: 'Aktywny język nauki',
+      subtitle:
+          'Dostosowuje dolne zakładki, listy zdań, statystyki CEFR, dziennik dnia, Accent Lab i raporty AI Coacha do wybranego języka.',
+      icon: Icons.school_rounded,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: languages.map((lang) {
+            final isSelected = lang.code == normalizedActive;
+            return ChoiceChip(
+              key: ValueKey('settings_active_lang_${lang.code}'),
+              label: Text('${lang.flagEmoji} ${lang.name}'),
+              selected: isSelected,
+              showCheckmark: false,
+              selectedColor: AppTheme.sakuraPrimary.withValues(alpha: 0.2),
+              backgroundColor: AppTheme.bgDark,
+              side: BorderSide(
+                color: isSelected
+                    ? AppTheme.sakuraPrimary
+                    : AppTheme.surfaceBorder,
+              ),
+              labelStyle: TextStyle(
+                color: isSelected ? AppTheme.sakuraPrimary : AppTheme.textLight,
+                fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
+                fontSize: 13,
+              ),
+              onSelected: (selected) async {
+                if (!selected || isSelected) return;
+                await ref
+                    .read(defaultTargetLanguageProvider.notifier)
+                    .setLanguage(lang.code);
+                if (!mounted) return;
+                setState(() {
+                  _selectedTargetLangCode = lang.code;
+                  _loadTargetProfileIntoForm(settings, lang.code);
+                });
+              },
+            );
+          }).toList(),
+        ),
+      ],
     );
   }
 

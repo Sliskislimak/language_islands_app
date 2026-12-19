@@ -87,19 +87,28 @@ class _AccentLabScreenState extends ConsumerState<AccentLabScreen>
     return '$m:$s.$tenths';
   }
 
-  AccentIdol? _resolveActiveIdol(List<AccentIdol> idols) {
-    if (idols.isEmpty) return null;
-    final lang = widget.initialLanguageCode ??
+  String _resolveActiveLang() {
+    final raw = widget.initialLanguageCode ??
+        ref.watch(defaultTargetLanguageProvider).valueOrNull ??
         ref.read(languageSettingsRepositoryProvider).currentDefaultTargetLanguage;
+    final normalized = raw.trim().toLowerCase();
+    return normalized.isEmpty ? 'ja' : normalized;
+  }
+
+  AccentIdol? _resolveActiveIdol(List<AccentIdol> idols, String activeLang) {
+    if (idols.isEmpty) return null;
     for (final idol in idols) {
-      if (idol.languageCode == lang && idol.isActiveForLanguage) {
+      if (idol.languageCode.trim().toLowerCase() == activeLang &&
+          idol.isActiveForLanguage) {
         return idol;
       }
     }
     for (final idol in idols) {
-      if (idol.isActiveForLanguage) return idol;
+      if (idol.languageCode.trim().toLowerCase() == activeLang) {
+        return idol;
+      }
     }
-    return idols.first;
+    return null;
   }
 
   @override
@@ -107,9 +116,13 @@ class _AccentLabScreenState extends ConsumerState<AccentLabScreen>
     final looperState = ref.watch(accentLooperControllerProvider);
     final idolsAsync = ref.watch(accentIdolsControllerProvider);
     final clipsAsync = ref.watch(availableAccentClipsProvider);
-    final idols = idolsAsync.valueOrNull ?? const <AccentIdol>[];
+    final activeLang = _resolveActiveLang();
+    final allIdols = idolsAsync.valueOrNull ?? const <AccentIdol>[];
+    final idols = allIdols
+        .where((i) => i.languageCode.trim().toLowerCase() == activeLang)
+        .toList();
     final clips = clipsAsync.valueOrNull ?? const <String>[];
-    final activeIdol = _resolveActiveIdol(idols);
+    final activeIdol = _resolveActiveIdol(idols, activeLang);
 
     return Scaffold(
       backgroundColor: AppTheme.bgDark,
@@ -906,7 +919,11 @@ class _AccentLabScreenState extends ConsumerState<AccentLabScreen>
           ),
         ),
       ),
-      data: (idols) {
+      data: (allIdols) {
+        final activeLang = _resolveActiveLang();
+        final idols = allIdols
+            .where((i) => i.languageCode.trim().toLowerCase() == activeLang)
+            .toList();
         return ListView(
           padding: const EdgeInsets.all(16),
           children: [

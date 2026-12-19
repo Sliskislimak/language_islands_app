@@ -11,6 +11,7 @@ import 'package:language_islands_app/core/services/ai_coach/ai_coach_context_bui
 import 'package:language_islands_app/core/services/ai_coach/ai_coach_service.dart';
 import 'package:language_islands_app/features/accent_lab/providers/accent_idols_controller.dart';
 import 'package:language_islands_app/features/collections/providers/collections_controller.dart';
+import 'package:language_islands_app/features/collections/providers/language_settings_controller.dart';
 import 'package:language_islands_app/features/practice/session_preset.dart';
 import 'package:language_islands_app/features/settings/providers/app_settings_controller.dart';
 
@@ -100,15 +101,76 @@ final aiCoachControllerProvider =
 class AiCoachController extends Notifier<AiCoachState> {
   @override
   AiCoachState build() {
+    ref.watch(defaultTargetLanguageProvider);
     unawaited(refresh());
     return const AiCoachState(isLoading: true);
   }
 
+  String _activeLanguage() {
+    final raw = ref.read(defaultTargetLanguageProvider).valueOrNull ??
+        ref
+            .read(languageSettingsRepositoryProvider)
+            .currentDefaultTargetLanguage;
+    final normalized = raw.trim().toLowerCase();
+    return normalized.isEmpty ? 'ja' : normalized;
+  }
+
+  bool _matchesLogLanguage(
+    CompletedSessionLog log,
+    String activeLang,
+    Map<String, String> collectionLangById,
+  ) {
+    final explicit = log.languageCode?.trim().toLowerCase();
+    if (explicit != null && explicit.isNotEmpty) {
+      return explicit == activeLang;
+    }
+    if (log.collectionIds.isNotEmpty) {
+      for (final colId in log.collectionIds) {
+        if (collectionLangById[colId] == activeLang) return true;
+      }
+      if (log.collectionIds.any((id) => collectionLangById.containsKey(id))) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  bool _matchesReportLanguage(
+    AiCoachReport report,
+    String activeLang,
+    Map<String, String> collectionLangById,
+  ) {
+    final explicit = report.languageCode?.trim().toLowerCase();
+    if (explicit != null && explicit.isNotEmpty) {
+      return explicit == activeLang;
+    }
+    final planColId = report.nextSessionPlan?.collectionId;
+    if (planColId != null && collectionLangById.containsKey(planColId)) {
+      return collectionLangById[planColId] == activeLang;
+    }
+    return activeLang == 'ja';
+  }
+
   Future<void> refresh() async {
     try {
-      final reports = await ref.read(aiReportRepositoryProvider).loadReports();
-      final logs =
+      final activeLang = _activeLanguage();
+      final collections =
+          ref.read(collectionsControllerProvider).valueOrNull ??
+              await ref.read(collectionRepositoryProvider).loadAll();
+      final collectionLangById = <String, String>{
+        for (final c in collections)
+          c.id: c.effectiveTargetLanguage.trim().toLowerCase(),
+      };
+      final allReports =
+          await ref.read(aiReportRepositoryProvider).loadReports();
+      final allLogs =
           await ref.read(sessionLogRepositoryProvider).recentLogs(days: 14);
+      final reports = allReports
+          .where((r) => _matchesReportLanguage(r, activeLang, collectionLangById))
+          .toList();
+      final logs = allLogs
+          .where((l) => _matchesLogLanguage(l, activeLang, collectionLangById))
+          .toList();
       state = state.copyWith(
         reports: reports,
         recentLogs: logs,
@@ -153,21 +215,23 @@ class AiCoachController extends Notifier<AiCoachState> {
         const <AccentIdol>[];
 
     AccentIdol? activeIdol;
-    final defaultLang = ref
-        .read(languageSettingsRepositoryProvider)
-        .currentDefaultTargetLanguage;
+    final activeLang = _activeLanguage();
     for (final idol in idols) {
-      if (idol.languageCode == defaultLang && idol.isActiveForLanguage) {
+      if (idol.languageCode.trim().toLowerCase() == activeLang &&
+          idol.isActiveForLanguage) {
         activeIdol = idol;
         break;
       }
     }
-    activeIdol ??= idols.where((e) => e.isActiveForLanguage).firstOrNull;
+    activeIdol ??= idols
+        .where((e) => e.languageCode.trim().toLowerCase() == activeLang)
+        .firstOrNull;
 
     return AiCoachContextBuilder.buildContext(
       logs: logs,
       collections: collections,
       activeIdol: activeIdol,
+      activeLanguageCode: activeLang,
     );
   }
 
@@ -196,19 +260,20 @@ class AiCoachController extends Notifier<AiCoachState> {
       final keys = ref.read(localApiKeysProvider).valueOrNull ??
           await ref.read(localApiKeysProvider.future);
 
+      final activeLang = _activeLanguage();
       final contextPayload = await _buildContextPayload();
       final report =
-          await ref.read(aiCoachServiceProvider).requestOracleAnalysis(
-                baseUrl: settings?.oracleServerUrl ?? '',
-                authToken: keys?.oracleAuthToken ?? '',
-                action: action,
-                contextPayload: contextPayload,
-              );
+          (await ref.read(aiCoachServiceProvider).requestOracleAnalysis(
+                    baseUrl: settings?.oracleServerUrl ?? '',
+                    authToken: keys?.oracleAuthToken ?? '',
+                    action: action,
+                    contextPayload: contextPayload,
+                  ))
+              .copyWith(languageCode: activeLang);
 
-      final updatedReports =
-          await ref.read(aiReportRepositoryProvider).saveReport(report);
+      await ref.read(aiReportRepositoryProvider).saveReport(report);
+      await refresh();
       state = state.copyWith(
-        reports: updatedReports,
         isRequestingOracle: false,
         infoMessage: 'Zapisano nowy raport AI Coach.',
       );
@@ -227,6 +292,7 @@ class AiCoachController extends Notifier<AiCoachState> {
 
   /// Parsuje i zapisuje ręcznie wklejony plan JSON jako raport `manual_import`.
   Future<AiCoachReport> importManualPlanJson(String rawInput) async {
+    final activeLang = _activeLanguage();
     final plan = ref.read(aiCoachServiceProvider).parseImportedPlanJson(rawInput);
     final report = AiCoachReport(
       id: 'rep_${DateTime.now().microsecondsSinceEpoch}',
@@ -244,12 +310,12 @@ class AiCoachController extends Notifier<AiCoachState> {
       nextSessionPlan: plan,
       regressionsAnalyzed: state.metrics.masteryLossesCount,
       sessionsAnalyzed: state.metrics.sessionsCount,
+      languageCode: activeLang,
     );
 
-    final updatedReports =
-        await ref.read(aiReportRepositoryProvider).saveReport(report);
+    await ref.read(aiReportRepositoryProvider).saveReport(report);
+    await refresh();
     state = state.copyWith(
-      reports: updatedReports,
       clearError: true,
       infoMessage: 'Zaimportowano plan sesji JSON.',
     );
@@ -257,8 +323,8 @@ class AiCoachController extends Notifier<AiCoachState> {
   }
 
   Future<void> deleteReport(String id) async {
-    final updated = await ref.read(aiReportRepositoryProvider).deleteReport(id);
-    state = state.copyWith(reports: updated);
+    await ref.read(aiReportRepositoryProvider).deleteReport(id);
+    await refresh();
   }
 
   /// Rozwiązuje `NextSessionPlan` do konkretnej kolekcji (lub syntetycznej

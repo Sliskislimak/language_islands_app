@@ -7,6 +7,7 @@ import 'package:language_islands_app/core/models/audio_translation_mode.dart';
 import 'package:language_islands_app/core/models/practice_mode.dart';
 import 'package:language_islands_app/core/models/sentence.dart';
 import 'package:language_islands_app/core/theme/app_theme.dart';
+import 'package:language_islands_app/features/practice/presentation/widgets/sentence_history_sheet.dart';
 import 'package:language_islands_app/features/practice/sentence_display_lines.dart';
 
 void _copyToClipboard(BuildContext context, String text, String message) {
@@ -54,6 +55,8 @@ class SentenceCardWidget extends StatefulWidget {
     required this.onRate,
     this.onSaveNotes,
     this.onEdit,
+    this.onHistory,
+    this.totalReps = 0,
     this.onRecordVoice,
     this.activeAudioChannel = ActiveAudioChannel.none,
     this.targetLanguageCode,
@@ -69,6 +72,8 @@ class SentenceCardWidget extends StatefulWidget {
   final ValueChanged<int> onRate;
   final ValueChanged<String>? onSaveNotes;
   final VoidCallback? onEdit;
+  final VoidCallback? onHistory;
+  final int totalReps;
   final VoidCallback? onRecordVoice;
   final ActiveAudioChannel activeAudioChannel;
   final String? targetLanguageCode;
@@ -212,6 +217,11 @@ class _SentenceCardWidgetState extends State<SentenceCardWidget> {
                   'Skopiowano całą kartę',
                 ),
                 onEdit: widget.onEdit,
+                onHistory: () => showSentenceHistorySheet(
+                  context,
+                  sentence: widget.sentence,
+                ),
+                totalReps: widget.sentence.totalReps,
                 onRecordVoice: widget.onRecordVoice,
                 targetLanguageCode: widget.targetLanguageCode,
                 onFlip: _toggleFlip,
@@ -260,6 +270,11 @@ class _SentenceCardWidgetState extends State<SentenceCardWidget> {
                 onToggleLock: _toggleLock,
                 onCopyNotes: _copyNotes,
                 onEdit: widget.onEdit,
+                onHistory: () => showSentenceHistorySheet(
+                  context,
+                  sentence: widget.sentence,
+                ),
+                totalReps: widget.sentence.totalReps,
                 onFlip: _toggleFlip,
               ),
               const SizedBox(height: 10),
@@ -293,6 +308,8 @@ class _ToolbarRow extends StatelessWidget {
     required this.onRate,
     required this.onCopyAll,
     this.onEdit,
+    this.onHistory,
+    this.totalReps = 0,
     this.onRecordVoice,
     this.targetLanguageCode,
     required this.onFlip,
@@ -308,6 +325,8 @@ class _ToolbarRow extends StatelessWidget {
   final ValueChanged<int> onRate;
   final VoidCallback onCopyAll;
   final VoidCallback? onEdit;
+  final VoidCallback? onHistory;
+  final int totalReps;
   final VoidCallback? onRecordVoice;
   final String? targetLanguageCode;
   final VoidCallback onFlip;
@@ -401,8 +420,17 @@ class _ToolbarRow extends StatelessWidget {
             ),
           ),
         ),
-        const Spacer(),
-        _StarRatingRow(score: score, onRate: onRate),
+        const SizedBox(width: 4),
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _StarRatingRow(score: score, onRate: onRate),
         if (onRecordVoice != null) ...[
           const SizedBox(width: 4),
           Tooltip(
@@ -425,6 +453,27 @@ class _ToolbarRow extends StatelessWidget {
                     color: hasCustomVoice
                         ? AppTheme.greenMatcha
                         : AppTheme.sakuraPrimary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+        if (onHistory != null) ...[
+          Tooltip(
+            message: 'Historia i powtórzenia ($totalReps)',
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                key: const ValueKey('sentence_card_history_button'),
+                onTap: onHistory,
+                borderRadius: BorderRadius.circular(6),
+                child: const Padding(
+                  padding: EdgeInsets.all(2),
+                  child: Icon(
+                    Icons.history_rounded,
+                    size: 16,
+                    color: AppTheme.textMuted,
                   ),
                 ),
               ),
@@ -494,6 +543,11 @@ class _ToolbarRow extends StatelessWidget {
             ),
           ),
         ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -505,6 +559,8 @@ class _BackToolbarRow extends StatelessWidget {
     required this.onToggleLock,
     required this.onCopyNotes,
     this.onEdit,
+    this.onHistory,
+    this.totalReps = 0,
     required this.onFlip,
   });
 
@@ -512,6 +568,8 @@ class _BackToolbarRow extends StatelessWidget {
   final VoidCallback onToggleLock;
   final VoidCallback onCopyNotes;
   final VoidCallback? onEdit;
+  final VoidCallback? onHistory;
+  final int totalReps;
   final VoidCallback onFlip;
 
   @override
@@ -561,6 +619,27 @@ class _BackToolbarRow extends StatelessWidget {
             ),
           ),
         ),
+        if (onHistory != null) ...[
+          Tooltip(
+            message: 'Historia i powtórzenia ($totalReps)',
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                key: const ValueKey('sentence_card_history_button'),
+                onTap: onHistory,
+                borderRadius: BorderRadius.circular(6),
+                child: const Padding(
+                  padding: EdgeInsets.all(2),
+                  child: Icon(
+                    Icons.history_rounded,
+                    size: 16,
+                    color: AppTheme.textMuted,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
         if (onEdit != null) ...[
           const SizedBox(width: 6),
           Tooltip(

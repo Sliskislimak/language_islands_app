@@ -16,6 +16,8 @@ class UserMetrics {
     this.dailyMasteredSpeakingIds = const {},
     this.dailyDayRatings = const {},
     this.dailyNotes = const {},
+    this.dailyDayRatingsByLanguage = const {},
+    this.dailyNotesByLanguage = const {},
     this.dailySentenceEntries = const {},
   });
 
@@ -27,6 +29,8 @@ class UserMetrics {
   final Map<String, List<String>> dailyMasteredSpeakingIds;
   final Map<String, int> dailyDayRatings;
   final Map<String, String> dailyNotes;
+  final Map<String, int> dailyDayRatingsByLanguage;
+  final Map<String, String> dailyNotesByLanguage;
   final Map<String, List<DailySentenceEntry>> dailySentenceEntries;
 
   static String dateKey(DateTime date) {
@@ -52,6 +56,51 @@ class UserMetrics {
 
   String noteOn(String dateKey) => dailyNotes[dateKey] ?? '';
 
+  static String languageDateKey(String languageCode, String dateKey) =>
+      '${languageCode.trim().toLowerCase()}:$dateKey';
+
+  String noteForDay(
+    String dateKey,
+    String languageCode, {
+    String? inferredDayLanguage,
+  }) {
+    final lang = languageCode.trim().toLowerCase();
+    final key = languageDateKey(lang, dateKey);
+    if (dailyNotesByLanguage.containsKey(key)) {
+      return dailyNotesByLanguage[key] ?? '';
+    }
+    final hasOtherLanguageNote = dailyNotesByLanguage.keys
+        .any((k) => k.endsWith(':$dateKey') && k != key);
+    if (!hasOtherLanguageNote) {
+      final inferred = inferredDayLanguage?.trim().toLowerCase();
+      if (inferred == null || inferred.isEmpty || inferred == lang) {
+        return dailyNotes[dateKey] ?? '';
+      }
+    }
+    return '';
+  }
+
+  int ratingForDay(
+    String dateKey,
+    String languageCode, {
+    String? inferredDayLanguage,
+  }) {
+    final lang = languageCode.trim().toLowerCase();
+    final key = languageDateKey(lang, dateKey);
+    if (dailyDayRatingsByLanguage.containsKey(key)) {
+      return dailyDayRatingsByLanguage[key] ?? 0;
+    }
+    final hasOtherLanguageRating = dailyDayRatingsByLanguage.keys
+        .any((k) => k.endsWith(':$dateKey') && k != key);
+    if (!hasOtherLanguageRating) {
+      final inferred = inferredDayLanguage?.trim().toLowerCase();
+      if (inferred == null || inferred.isEmpty || inferred == lang) {
+        return dailyDayRatings[dateKey] ?? 0;
+      }
+    }
+    return 0;
+  }
+
   List<DailySentenceEntry> sentenceEntriesOn(String dateKey) =>
       dailySentenceEntries[dateKey] ?? const [];
 
@@ -67,6 +116,15 @@ class UserMetrics {
       ...dailyNotes.keys,
       ...dailySentenceEntries.keys,
     };
+    for (final compositeKey in [
+      ...dailyDayRatingsByLanguage.keys,
+      ...dailyNotesByLanguage.keys,
+    ]) {
+      final sep = compositeKey.indexOf(':');
+      if (sep >= 0 && sep + 1 < compositeKey.length) {
+        dates.add(compositeKey.substring(sep + 1));
+      }
+    }
     final list = dates.toList()..sort((a, b) => b.compareTo(a));
     return list;
   }
@@ -80,6 +138,8 @@ class UserMetrics {
     Map<String, List<String>>? dailyMasteredSpeakingIds,
     Map<String, int>? dailyDayRatings,
     Map<String, String>? dailyNotes,
+    Map<String, int>? dailyDayRatingsByLanguage,
+    Map<String, String>? dailyNotesByLanguage,
     Map<String, List<DailySentenceEntry>>? dailySentenceEntries,
   }) {
     return UserMetrics(
@@ -94,6 +154,9 @@ class UserMetrics {
           dailyMasteredSpeakingIds ?? this.dailyMasteredSpeakingIds,
       dailyDayRatings: dailyDayRatings ?? this.dailyDayRatings,
       dailyNotes: dailyNotes ?? this.dailyNotes,
+      dailyDayRatingsByLanguage:
+          dailyDayRatingsByLanguage ?? this.dailyDayRatingsByLanguage,
+      dailyNotesByLanguage: dailyNotesByLanguage ?? this.dailyNotesByLanguage,
       dailySentenceEntries: dailySentenceEntries ?? this.dailySentenceEntries,
     );
   }
@@ -108,6 +171,8 @@ class UserMetrics {
       dailyMasteredSpeakingIds: _idMap(map['dailyMasteredSpeakingIds']),
       dailyDayRatings: _intMap(map['dailyDayRatings']),
       dailyNotes: _stringMap(map['dailyNotes']),
+      dailyDayRatingsByLanguage: _intMap(map['dailyDayRatingsByLanguage']),
+      dailyNotesByLanguage: _stringMap(map['dailyNotesByLanguage']),
       dailySentenceEntries: _dailySentenceEntriesMap(map['dailySentenceEntries']),
     );
   }
@@ -122,6 +187,10 @@ class UserMetrics {
       'dailyMasteredSpeakingIds': dailyMasteredSpeakingIds,
       'dailyDayRatings': dailyDayRatings,
       'dailyNotes': dailyNotes,
+      if (dailyDayRatingsByLanguage.isNotEmpty)
+        'dailyDayRatingsByLanguage': dailyDayRatingsByLanguage,
+      if (dailyNotesByLanguage.isNotEmpty)
+        'dailyNotesByLanguage': dailyNotesByLanguage,
       'dailySentenceEntries': {
         for (final entry in dailySentenceEntries.entries)
           entry.key: entry.value.map((e) => e.toMap()).toList(),

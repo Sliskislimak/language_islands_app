@@ -2,142 +2,202 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:language_islands_app/core/providers/app_providers.dart';
 import 'package:language_islands_app/core/theme/app_theme.dart';
 import 'package:language_islands_app/features/accent_lab/presentation/screens/accent_lab_screen.dart';
 import 'package:language_islands_app/features/accent_lab/providers/accent_looper_controller.dart';
 import 'package:language_islands_app/features/ai_coach/presentation/screens/ai_coach_screen.dart';
 import 'package:language_islands_app/features/collections/presentation/collections_screen.dart';
+import 'package:language_islands_app/features/collections/providers/language_settings_controller.dart';
 import 'package:language_islands_app/features/cyrillic/presentation/screens/cyrillic_screen.dart';
 import 'package:language_islands_app/features/hiragana/presentation/screens/hiragana_screen.dart';
 import 'package:language_islands_app/features/kanji/presentation/screens/kanji_screen.dart';
 import 'package:language_islands_app/features/settings/providers/app_settings_controller.dart';
 
+enum MainTab {
+  collections,
+  kana,
+  cyrillic,
+  kanji,
+  accent,
+  coach,
+}
+
 class MainNavigationScreen extends ConsumerStatefulWidget {
-  const MainNavigationScreen({super.key, this.initialIndex = 0});
+  const MainNavigationScreen({
+    super.key,
+    this.initialIndex = 0,
+    this.initialTab,
+  });
 
   final int initialIndex;
+  final MainTab? initialTab;
 
   @override
   ConsumerState<MainNavigationScreen> createState() =>
       _MainNavigationScreenState();
 }
 
-enum _MainNavTab {
-  shadowing,
-  hiragana,
-  cyrillic,
-  kanji,
-  accentLab,
-  aiCoach,
-}
-
 class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
-  late int _currentIndex;
+  MainTab? _activeTab;
+  bool _appliedInitialIndex = false;
 
   @override
   void initState() {
     super.initState();
-    _currentIndex = widget.initialIndex;
+    _activeTab = widget.initialTab;
+    if (widget.initialTab != null) {
+      _appliedInitialIndex = true;
+    }
+  }
+
+  void _stopActiveAudio() {
+    try {
+      unawaited(ref.read(accentLooperControllerProvider.notifier).stopAll());
+    } catch (_) {}
+    try {
+      unawaited(ref.read(audioPlaybackServiceProvider).stop());
+    } catch (_) {}
+  }
+
+  List<MainTab> _buildTabs({
+    required String activeLang,
+    required bool enableAccentLab,
+    required bool enableAiCoach,
+  }) {
+    return <MainTab>[
+      MainTab.collections,
+      if (activeLang == 'ja') ...[
+        MainTab.kana,
+        MainTab.kanji,
+      ] else if (activeLang == 'ru') ...[
+        MainTab.cyrillic,
+      ],
+      if (enableAccentLab) MainTab.accent,
+      if (enableAiCoach) MainTab.coach,
+    ];
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<AsyncValue<String>>(defaultTargetLanguageProvider, (prev, next) {
+      final prevLang = prev?.valueOrNull?.trim().toLowerCase();
+      final nextLang = next.valueOrNull?.trim().toLowerCase();
+      if (prevLang != null && nextLang != null && prevLang != nextLang) {
+        _stopActiveAudio();
+      }
+    });
+
     final settings = ref.watch(appSettingsProvider).valueOrNull;
     final enableAccentLab = settings?.enableAccentLab ?? true;
     final enableAiCoach = settings?.enableAiCoach ?? false;
 
-    final tabs = <_MainNavTab>[
-      _MainNavTab.shadowing,
-      _MainNavTab.hiragana,
-      _MainNavTab.cyrillic,
-      _MainNavTab.kanji,
-      if (enableAccentLab) _MainNavTab.accentLab,
-      if (enableAiCoach) _MainNavTab.aiCoach,
-    ];
+    final rawActiveLang = ref.watch(defaultTargetLanguageProvider).valueOrNull ??
+        ref
+            .read(languageSettingsRepositoryProvider)
+            .currentDefaultTargetLanguage;
+    final activeLang = rawActiveLang.trim().toLowerCase().isEmpty
+        ? 'ja'
+        : rawActiveLang.trim().toLowerCase();
+
+    final tabs = _buildTabs(
+      activeLang: activeLang,
+      enableAccentLab: enableAccentLab,
+      enableAiCoach: enableAiCoach,
+    );
+
+    MainTab resolvedTab;
+    if (!_appliedInitialIndex) {
+      _appliedInitialIndex = true;
+      final clampedIndex = widget.initialIndex.clamp(0, tabs.length - 1);
+      resolvedTab = tabs[clampedIndex];
+      _activeTab = resolvedTab;
+    } else if (_activeTab != null && tabs.contains(_activeTab)) {
+      resolvedTab = _activeTab!;
+    } else {
+      resolvedTab = MainTab.collections;
+      if (_activeTab != resolvedTab) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          setState(() {
+            _activeTab = MainTab.collections;
+          });
+        });
+      }
+    }
+
+    final currentIndex = tabs.indexOf(resolvedTab).clamp(0, tabs.length - 1);
 
     final items = tabs.map((tab) {
       return switch (tab) {
-        _MainNavTab.shadowing => const BottomNavigationBarItem(
+        MainTab.collections => const BottomNavigationBarItem(
             icon: Icon(Icons.waves_rounded),
-            label: 'Shadowing',
+            label: 'Listy',
           ),
-        _MainNavTab.hiragana => const BottomNavigationBarItem(
+        MainTab.kana => const BottomNavigationBarItem(
             icon: Icon(Icons.translate_rounded),
-            label: 'Hiragana',
+            label: 'Kana',
           ),
-        _MainNavTab.cyrillic => const BottomNavigationBarItem(
+        MainTab.cyrillic => const BottomNavigationBarItem(
             icon: Icon(Icons.abc_rounded),
             label: 'Cyrylica',
           ),
-        _MainNavTab.kanji => const BottomNavigationBarItem(
+        MainTab.kanji => const BottomNavigationBarItem(
             icon: Icon(Icons.auto_stories_rounded),
             label: 'Kanji',
           ),
-        _MainNavTab.accentLab => const BottomNavigationBarItem(
+        MainTab.accent => const BottomNavigationBarItem(
             icon: Icon(Icons.graphic_eq_rounded),
             label: 'Akcent',
           ),
-        _MainNavTab.aiCoach => const BottomNavigationBarItem(
+        MainTab.coach => const BottomNavigationBarItem(
             icon: Icon(Icons.analytics_rounded),
             label: 'Coach',
           ),
       };
     }).toList();
 
-    final safeIndex = _currentIndex.clamp(0, tabs.length - 1);
-    if (safeIndex != _currentIndex) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        setState(() {
-          _currentIndex = safeIndex;
-        });
-      });
-    }
-
-    final activeTab = tabs[safeIndex];
-
     return Scaffold(
       backgroundColor: AppTheme.bgDark,
-      body: switch (activeTab) {
-        _MainNavTab.shadowing => const CollectionsScreen(),
-        _MainNavTab.hiragana => const HiraganaScreen(),
-        _MainNavTab.cyrillic => const CyrillicScreen(),
-        _MainNavTab.kanji => const KanjiScreen(),
-        _MainNavTab.accentLab => const AccentLabScreen(),
-        _MainNavTab.aiCoach => const AiCoachScreen(),
+      body: switch (resolvedTab) {
+        MainTab.collections => const CollectionsScreen(),
+        MainTab.kana => const KanaScreen(),
+        MainTab.cyrillic => const CyrillicScreen(),
+        MainTab.kanji => const KanjiScreen(),
+        MainTab.accent => const AccentLabScreen(),
+        MainTab.coach => const AiCoachScreen(),
       },
-      bottomNavigationBar: Container(
-        decoration: const BoxDecoration(
-          border: Border(
-            top: BorderSide(color: AppTheme.surfaceBorder, width: 1),
-          ),
-        ),
-        child: BottomNavigationBar(
-          currentIndex: safeIndex,
-          type: BottomNavigationBarType.fixed,
-          backgroundColor: AppTheme.surface,
-          selectedItemColor: AppTheme.sakuraPrimary,
-          unselectedItemColor: AppTheme.textMuted,
-          selectedFontSize: 10.5,
-          unselectedFontSize: 9.5,
-          iconSize: 21,
-          elevation: 0,
-          onTap: (index) {
-            final previousTab = tabs[safeIndex];
-            final nextTab = tabs[index];
-            if (previousTab == _MainNavTab.accentLab &&
-                nextTab != _MainNavTab.accentLab) {
-              unawaited(
-                ref.read(accentLooperControllerProvider.notifier).stopAll(),
-              );
-            }
-            setState(() {
-              _currentIndex = index;
-            });
-          },
-          items: items,
-        ),
-      ),
+      bottomNavigationBar: tabs.length < 2
+          ? null
+          : Container(
+              decoration: const BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: AppTheme.surfaceBorder, width: 1),
+                ),
+              ),
+              child: BottomNavigationBar(
+                currentIndex: currentIndex,
+                type: BottomNavigationBarType.fixed,
+                backgroundColor: AppTheme.surface,
+                selectedItemColor: AppTheme.sakuraPrimary,
+                unselectedItemColor: AppTheme.textMuted,
+                selectedFontSize: 10.5,
+                unselectedFontSize: 9.5,
+                iconSize: 21,
+                elevation: 0,
+                onTap: (index) {
+                  if (index < 0 || index >= tabs.length) return;
+                  final nextTab = tabs[index];
+                  if (nextTab != resolvedTab) {
+                    _stopActiveAudio();
+                    setState(() {
+                      _activeTab = nextTab;
+                    });
+                  }
+                },
+                items: items,
+              ),
+            ),
     );
   }
 }

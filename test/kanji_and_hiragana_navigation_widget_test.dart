@@ -70,14 +70,14 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Domyślnie widzimy tab 0 (Shadowing / Language Islands)
+      // Domyślnie widzimy tab 0 (Listy / Language Islands)
       expect(find.text('Language Islands'), findsOneWidget);
-      expect(find.text('Shadowing'), findsOneWidget);
-      expect(find.text('Hiragana'), findsOneWidget);
+      expect(find.text('Listy'), findsOneWidget);
+      expect(find.text('Kana'), findsOneWidget);
       expect(find.text('Kanji'), findsOneWidget);
 
-      // Przełącz na Hiraganę
-      await tester.tap(find.text('Hiragana'));
+      // Przełącz na Kanę (domyślnie Hiragana)
+      await tester.tap(find.text('Kana'));
       await tester.pumpAndSettle();
 
       expect(find.text('Hiragana · ひらがな'), findsOneWidget);

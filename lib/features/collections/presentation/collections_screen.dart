@@ -26,15 +26,28 @@ import 'package:language_islands_app/features/practice/presentation/practice_ses
 import 'package:language_islands_app/features/settings/presentation/screens/settings_screen.dart';
 import 'package:language_islands_app/features/settings/providers/app_settings_controller.dart';
 
-class CollectionsScreen extends ConsumerWidget {
+class CollectionsScreen extends ConsumerStatefulWidget {
   const CollectionsScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<CollectionsScreen> createState() => _CollectionsScreenState();
+}
+
+class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
+  bool _showAllLanguages = false;
+
+  @override
+  Widget build(BuildContext context) {
     final collectionsAsync = ref.watch(collectionsControllerProvider);
     final settings = ref.watch(appSettingsProvider).valueOrNull;
     final enableOracleSync = settings?.enableOracleSync ?? true;
     final enableAiCoach = settings?.enableAiCoach ?? false;
+    final rawActiveLang =
+        ref.watch(defaultTargetLanguageProvider).valueOrNull ?? 'ja';
+    final activeLang = rawActiveLang.trim().toLowerCase().isEmpty
+        ? 'ja'
+        : rawActiveLang.trim().toLowerCase();
+    final activeLangObj = AppLanguage.fromCode(activeLang);
 
     return Scaffold(
       backgroundColor: AppTheme.bgDark,
@@ -291,17 +304,110 @@ class CollectionsScreen extends ConsumerWidget {
               onAction: () => _openImportDialog(context, ref),
             );
           }
-          return ListView.separated(
-            padding: const EdgeInsets.all(16),
-            itemCount: collections.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 10),
-            itemBuilder: (context, index) {
-              final collection = collections[index];
-              return _CollectionTile(
-                collection: collection,
-                onEditJson: () => _openEditJsonDialog(context, ref, collection),
-              );
-            },
+
+          final filtered = _showAllLanguages
+              ? collections
+              : collections
+                  .where(
+                    (c) =>
+                        c.effectiveTargetLanguage.trim().toLowerCase() ==
+                        activeLang,
+                  )
+                  .toList();
+
+          final langLabel = activeLangObj != null
+              ? '${activeLangObj.flagEmoji} ${activeLangObj.code.toUpperCase()}'
+              : activeLang.toUpperCase();
+
+          return Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                child: Row(
+                  children: [
+                    ChoiceChip(
+                      key: const ValueKey('collections_filter_active_lang'),
+                      label: Text('Tylko $langLabel'),
+                      selected: !_showAllLanguages,
+                      showCheckmark: false,
+                      selectedColor:
+                          AppTheme.sakuraPrimary.withValues(alpha: 0.2),
+                      backgroundColor: AppTheme.surface,
+                      side: BorderSide(
+                        color: !_showAllLanguages
+                            ? AppTheme.sakuraPrimary
+                            : AppTheme.surfaceBorder,
+                      ),
+                      labelStyle: TextStyle(
+                        color: !_showAllLanguages
+                            ? AppTheme.sakuraPrimary
+                            : AppTheme.textMuted,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) {
+                        if (_showAllLanguages) {
+                          setState(() => _showAllLanguages = false);
+                        }
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      key: const ValueKey('collections_filter_all_langs'),
+                      label: Text('Wszystkie (${collections.length})'),
+                      selected: _showAllLanguages,
+                      showCheckmark: false,
+                      selectedColor:
+                          AppTheme.sakuraPrimary.withValues(alpha: 0.2),
+                      backgroundColor: AppTheme.surface,
+                      side: BorderSide(
+                        color: _showAllLanguages
+                            ? AppTheme.sakuraPrimary
+                            : AppTheme.surfaceBorder,
+                      ),
+                      labelStyle: TextStyle(
+                        color: _showAllLanguages
+                            ? AppTheme.sakuraPrimary
+                            : AppTheme.textMuted,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) {
+                        if (!_showAllLanguages) {
+                          setState(() => _showAllLanguages = true);
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: filtered.isEmpty
+                    ? _MessagePanel(
+                        title: 'Brak list dla języka $langLabel',
+                        message:
+                            'Masz ${collections.length} kolekcji w innych językach. Przełącz filtr, aby zobaczyć wszystkie listy.',
+                        actionLabel: 'Pokaż wszystkie języki',
+                        onAction: () =>
+                            setState(() => _showAllLanguages = true),
+                      )
+                    : ListView.separated(
+                        padding: const EdgeInsets.all(16),
+                        itemCount: filtered.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 10),
+                        itemBuilder: (context, index) {
+                          final collection = filtered[index];
+                          return _CollectionTile(
+                            collection: collection,
+                            onEditJson: () =>
+                                _openEditJsonDialog(context, ref, collection),
+                          );
+                        },
+                      ),
+              ),
+            ],
           );
         },
       ),

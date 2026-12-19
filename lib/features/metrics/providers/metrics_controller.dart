@@ -4,6 +4,7 @@ import 'package:language_islands_app/core/models/sentence_collection.dart';
 import 'package:language_islands_app/core/models/user_metrics.dart';
 import 'package:language_islands_app/core/providers/app_providers.dart';
 import 'package:language_islands_app/features/collections/providers/collections_controller.dart';
+import 'package:language_islands_app/features/collections/providers/language_settings_controller.dart';
 import 'package:language_islands_app/features/metrics/domain/level_calculator.dart';
 
 final metricsControllerProvider =
@@ -24,6 +25,7 @@ class GlobalMetricsState {
     required this.todayMasteredSpeakingCount,
     required this.comprehensionProgress,
     required this.speakingProgress,
+    this.activeLanguageCode = 'ja',
   });
 
   final int totalReps;
@@ -37,18 +39,32 @@ class GlobalMetricsState {
   final int todayMasteredSpeakingCount;
   final LevelProgress comprehensionProgress;
   final LevelProgress speakingProgress;
+  final String activeLanguageCode;
 
   factory GlobalMetricsState.aggregate({
     required List<SentenceCollection> collections,
     required UserMetrics metrics,
+    String? activeLanguageCode,
   }) {
+    final normalizedLang = activeLanguageCode?.trim().toLowerCase();
+    final scopedCollections =
+        (normalizedLang != null && normalizedLang.isNotEmpty)
+            ? collections
+                .where(
+                  (c) =>
+                      c.effectiveTargetLanguage.trim().toLowerCase() ==
+                      normalizedLang,
+                )
+                .toList()
+            : collections;
+
     var totalReps = 0;
     var practicedSentencesCount = 0;
     var masteredComprehensionCount = 0;
     var masteredSpeakingCount = 0;
     final masteredForWords = <Sentence>[];
 
-    for (final collection in collections) {
+    for (final collection in scopedCollections) {
       for (final sentence in collection.sentences) {
         totalReps += sentence.totalReps;
         if (sentence.totalReps >= 1) {
@@ -83,6 +99,9 @@ class GlobalMetricsState {
       speakingProgress: LevelCalculator.calculateSpeaking(
         masteredSpeakingCount,
       ),
+      activeLanguageCode: (normalizedLang != null && normalizedLang.isNotEmpty)
+          ? normalizedLang
+          : 'ja',
     );
   }
 }
@@ -91,11 +110,14 @@ class MetricsController extends AsyncNotifier<GlobalMetricsState> {
   @override
   Future<GlobalMetricsState> build() async {
     final collections = await ref.watch(collectionsControllerProvider.future);
+    final activeLang =
+        ref.watch(defaultTargetLanguageProvider).valueOrNull ?? 'ja';
     final metrics =
         await ref.read(userMetricsRepositoryProvider).loadMetrics();
     return GlobalMetricsState.aggregate(
       collections: collections,
       metrics: metrics,
+      activeLanguageCode: activeLang,
     );
   }
 }

@@ -7,6 +7,7 @@ class DailySentenceEntry {
     this.mode,
     this.reps = 0,
     required this.timestamp,
+    this.languageCode,
   });
 
   final String sentenceId;
@@ -16,6 +17,7 @@ class DailySentenceEntry {
   final String? mode;
   final int reps;
   final DateTime timestamp;
+  final String? languageCode;
 
   DailySentenceEntry copyWith({
     String? sentenceId,
@@ -25,6 +27,7 @@ class DailySentenceEntry {
     String? mode,
     int? reps,
     DateTime? timestamp,
+    String? languageCode,
   }) {
     return DailySentenceEntry(
       sentenceId: sentenceId ?? this.sentenceId,
@@ -34,10 +37,12 @@ class DailySentenceEntry {
       mode: mode ?? this.mode,
       reps: reps ?? this.reps,
       timestamp: timestamp ?? this.timestamp,
+      languageCode: languageCode ?? this.languageCode,
     );
   }
 
   Map<String, dynamic> toMap() {
+    final normalizedLang = languageCode?.trim().toLowerCase();
     return {
       'sentenceId': sentenceId,
       'targetText': targetText,
@@ -46,10 +51,14 @@ class DailySentenceEntry {
       if (mode != null) 'mode': mode,
       'reps': reps,
       'timestamp': timestamp.toIso8601String(),
+      if (normalizedLang != null && normalizedLang.isNotEmpty)
+        'languageCode': normalizedLang,
     };
   }
 
   factory DailySentenceEntry.fromMap(Map<String, dynamic> map) {
+    final rawLang = map['languageCode'] as String?;
+    final normalizedLang = rawLang?.trim().toLowerCase();
     return DailySentenceEntry(
       sentenceId: map['sentenceId'] as String? ?? '',
       targetText: map['targetText'] as String? ?? '',
@@ -60,6 +69,10 @@ class DailySentenceEntry {
       timestamp: map['timestamp'] != null
           ? (DateTime.tryParse(map['timestamp'] as String) ?? DateTime.now())
           : DateTime.now(),
+      languageCode:
+          (normalizedLang != null && normalizedLang.isNotEmpty)
+              ? normalizedLang
+              : null,
     );
   }
 }

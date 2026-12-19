@@ -10,6 +10,7 @@ import 'package:language_islands_app/data/repositories/app_settings_repository.d
 import 'package:language_islands_app/data/repositories/collection_repository.dart';
 import 'package:language_islands_app/data/repositories/kanji_repository.dart';
 import 'package:language_islands_app/data/repositories/language_settings_repository.dart';
+import 'package:language_islands_app/data/repositories/rating_history_repository.dart';
 import 'package:language_islands_app/data/repositories/remote_database_repository.dart';
 import 'package:language_islands_app/data/repositories/schedule_repository.dart';
 import 'package:language_islands_app/data/repositories/session_log_repository.dart';
@@ -36,6 +37,11 @@ final accentIdolRepositoryProvider = Provider<AccentIdolRepository>((ref) {
 
 final sessionLogRepositoryProvider = Provider<SessionLogRepository>((ref) {
   return SessionLogRepository();
+});
+
+final ratingHistoryRepositoryProvider =
+    Provider<RatingHistoryRepository>((ref) {
+  return RatingHistoryRepository();
 });
 
 final aiReportRepositoryProvider = Provider<AiReportRepository>((ref) {

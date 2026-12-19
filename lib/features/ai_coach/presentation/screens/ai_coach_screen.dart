@@ -4,12 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:language_islands_app/core/models/ai_coach_models.dart';
+import 'package:language_islands_app/core/models/app_language.dart';
 import 'package:language_islands_app/core/models/practice_mode.dart';
 import 'package:language_islands_app/core/providers/app_providers.dart';
 import 'package:language_islands_app/core/services/ai_coach/ai_coach_service.dart';
 import 'package:language_islands_app/core/theme/app_theme.dart';
 import 'package:language_islands_app/features/ai_coach/providers/ai_coach_controller.dart';
 import 'package:language_islands_app/features/collections/providers/collections_controller.dart';
+import 'package:language_islands_app/features/collections/providers/language_settings_controller.dart';
 import 'package:language_islands_app/features/practice/presentation/practice_session_screen.dart';
 import 'package:language_islands_app/features/settings/providers/app_settings_controller.dart';
 
@@ -24,17 +26,49 @@ class AiCoachScreen extends ConsumerWidget {
     final oracleConfigured = (settings?.oracleServerUrl.trim().isNotEmpty ?? false) &&
         (keys?.oracleAuthToken.trim().isNotEmpty ?? false);
 
+    final rawActiveLang =
+        ref.watch(defaultTargetLanguageProvider).valueOrNull ?? 'ja';
+    final activeLang = rawActiveLang.trim().toLowerCase().isEmpty
+        ? 'ja'
+        : rawActiveLang.trim().toLowerCase();
+    final langObj = AppLanguage.fromCode(activeLang);
+    final langBadge = langObj != null
+        ? '${langObj.flagEmoji} ${langObj.code.toUpperCase()}'
+        : activeLang.toUpperCase();
+
     return Scaffold(
       backgroundColor: AppTheme.bgDark,
       appBar: AppBar(
         backgroundColor: AppTheme.bgDark,
-        title: const Text(
-          'AI Coach',
-          style: TextStyle(
-            color: AppTheme.textLight,
-            fontSize: 18,
-            fontWeight: FontWeight.w600,
-          ),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'AI Coach',
+              style: TextStyle(
+                color: AppTheme.textLight,
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: AppTheme.surface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppTheme.surfaceBorder),
+              ),
+              child: Text(
+                langBadge,
+                style: const TextStyle(
+                  color: AppTheme.sakuraPrimary,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
         ),
         actions: [
           IconButton(
