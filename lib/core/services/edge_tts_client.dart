@@ -4,6 +4,25 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+class EdgeTtsException implements Exception {
+  const EdgeTtsException(
+    this.message, {
+    this.voiceId,
+    this.httpStatusCode,
+    this.closeCode,
+    this.closeReason,
+  });
+
+  final String message;
+  final String? voiceId;
+  final int? httpStatusCode;
+  final int? closeCode;
+  final String? closeReason;
+
+  @override
+  String toString() => message;
+}
+
 /// High-performance client for Microsoft Edge Read Aloud Neural TTS.
 ///
 /// Implements the Sec-MS-GEC v2 anti-abuse protocol required by Microsoft
@@ -11,14 +30,59 @@ import 'dart:typed_data';
 class EdgeTtsClient {
   static const String _trustedClientToken = '6A5AA1D4EAFF4E9FB37E23D68491D6F4';
   static const String _chromiumFullVersion = '143.0.3650.75';
-  static const String _chromiumMajorVersion = '143';
-  static const String _secMsGecVersion = '2-$_chromiumFullVersion';
+  static const String chromiumMajorVersion = '143';
+  static const String secMsGecVersion = '2-$_chromiumFullVersion';
   static const String _wssUrl =
       'wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1';
   static const String _voiceListUrl =
       'https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/voices/list?trustedclienttoken=$_trustedClientToken';
 
   static double _clockSkewSeconds = 0.0;
+
+  /// Builds the SSML payload expected by Microsoft Edge Read Aloud.
+  ///
+  /// The outer `<speak>` tag MUST keep `xml:lang='en-US'` regardless of the
+  /// target voice locale — changing it to another locale (such as `ru-RU`)
+  /// frequently causes the endpoint to reply with `turn.end` and 0 audio bytes.
+  static String buildSsml({
+    required String text,
+    required String voice,
+    String rate = '+0%',
+    String pitch = '+0Hz',
+    String volume = '+0%',
+  }) {
+    final safeVoice = escapeXml(voice.trim());
+    final safeText = escapeXml(text);
+    return "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>"
+        "<voice name='$safeVoice'>"
+        "<prosody pitch='$pitch' rate='$rate' volume='$volume'>"
+        '$safeText'
+        '</prosody>'
+        '</voice>'
+        '</speak>';
+  }
+
+  /// Builds the WebSocket handshake headers aligned with [secMsGecVersion].
+  static Map<String, dynamic> buildWebSocketHeaders({String? muid}) {
+    final effectiveMuid = (muid != null && muid.length == 32)
+        ? muid.toUpperCase()
+        : _generateMuid();
+    return {
+      'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+          '(KHTML, like Gecko) Chrome/$chromiumMajorVersion.0.0.0 Safari/537.36 '
+          'Edg/$chromiumMajorVersion.0.0.0',
+      'Accept-Encoding': 'gzip, deflate, br, zstd',
+      'Accept-Language': 'en-US,en;q=0.9',
+      'Pragma': 'no-cache',
+      'Cache-Control': 'no-cache',
+      'Origin': 'chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold',
+      'Sec-WebSocket-Version': '13',
+      'Cookie': 'muid=$effectiveMuid;',
+    };
+  }
+
+  static String escapeXml(String value) => _escapeXml(value);
 
   /// Synthesizes [text] using Edge Neural voice [voice] and returns raw MP3 bytes.
   static Future<Uint8List> synthesize({
@@ -29,11 +93,19 @@ class EdgeTtsClient {
     String pitch = '+0Hz',
     String volume = '+0%',
   }) async {
-    final effectiveLocale = _resolveLocale(voice, locale);
+    final trimmedVoice = voice.trim();
+    if (trimmedVoice.isEmpty) {
+      throw const EdgeTtsException('Brak wybranego głosu dla Edge TTS.');
+    }
+    if (text.trim().isEmpty) {
+      throw EdgeTtsException(
+        'Pusty tekst do syntezy Edge TTS (voiceId: $trimmedVoice).',
+        voiceId: trimmedVoice,
+      );
+    }
     return _synthesizeWithRetry(
       text: text,
-      voice: voice,
-      locale: effectiveLocale,
+      voice: trimmedVoice,
       rate: rate,
       pitch: pitch,
       volume: volume,
@@ -41,20 +113,9 @@ class EdgeTtsClient {
     );
   }
 
-  static String _resolveLocale(String voice, String? locale) {
-    final trimmed = locale?.trim();
-    if (trimmed != null && trimmed.isNotEmpty) return trimmed;
-    final parts = voice.split('-');
-    if (parts.length >= 2 && parts[0].length == 2 && parts[1].length == 2) {
-      return '${parts[0]}-${parts[1]}';
-    }
-    return 'en-US';
-  }
-
   static Future<Uint8List> _synthesizeWithRetry({
     required String text,
     required String voice,
-    required String locale,
     required String rate,
     required String pitch,
     required String volume,
@@ -64,7 +125,6 @@ class EdgeTtsClient {
       return await _performSynthesis(
         text: text,
         voice: voice,
-        locale: locale,
         rate: rate,
         pitch: pitch,
         volume: volume,
@@ -76,7 +136,6 @@ class EdgeTtsClient {
         return _synthesizeWithRetry(
           text: text,
           voice: voice,
-          locale: locale,
           rate: rate,
           pitch: pitch,
           volume: volume,
@@ -108,7 +167,6 @@ class EdgeTtsClient {
   static Future<Uint8List> _performSynthesis({
     required String text,
     required String voice,
-    required String locale,
     required String rate,
     required String pitch,
     required String volume,
@@ -121,27 +179,29 @@ class EdgeTtsClient {
     final wsUrlString = '$_wssUrl?TrustedClientToken=$_trustedClientToken'
         '&ConnectionId=$connectionId'
         '&Sec-MS-GEC=$gec'
-        '&Sec-MS-GEC-Version=$_secMsGecVersion';
+        '&Sec-MS-GEC-Version=$secMsGecVersion';
 
     final httpClient = HttpClient()..userAgent = null;
-    final ws = await WebSocket.connect(
-      wsUrlString,
-      headers: {
-        'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-            '(KHTML, like Gecko) Chrome/$_chromiumMajorVersion.0.0.0 Safari/537.36 '
-            'Edg/$_chromiumMajorVersion.0.0.0',
-        'Accept-Encoding': 'gzip, deflate, br, zstd',
-        'Accept-Language': 'en-US,en;q=0.9',
-        'Pragma': 'no-cache',
-        'Cache-Control': 'no-cache',
-        'Origin': 'chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold',
-        'Sec-WebSocket-Version': '13',
-        'Cookie': 'muid=$muid;',
-      },
-      compression: CompressionOptions.compressionDefault,
-      customClient: httpClient,
-    );
+    final WebSocket ws;
+    try {
+      ws = await WebSocket.connect(
+        wsUrlString,
+        headers: buildWebSocketHeaders(muid: muid),
+        compression: CompressionOptions.compressionDefault,
+        customClient: httpClient,
+      ).timeout(const Duration(seconds: 20));
+    } catch (e) {
+      httpClient.close(force: true);
+      final statusMatch = RegExp(r'HTTP status code:\s*(\d+)').firstMatch(e.toString());
+      final statusCode =
+          statusMatch != null ? int.tryParse(statusMatch.group(1)!) : null;
+      throw EdgeTtsException(
+        'Edge TTS błąd połączenia WebSocket '
+        '(voiceId: $voice${statusCode != null ? ', HTTP $statusCode' : ''}): $e',
+        voiceId: voice,
+        httpStatusCode: statusCode,
+      );
+    }
 
     final timestamp = _generateTimestamp();
     final configMsg = 'X-Timestamp:$timestamp\r\n'
@@ -154,14 +214,13 @@ class EdgeTtsClient {
         '}}}\r\n';
     ws.add(configMsg);
 
-    final ssml = '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" '
-        'xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="$locale">\r\n'
-        '<voice name="$voice">\r\n'
-        '<prosody pitch="$pitch" rate="$rate" volume="$volume">\r\n'
-        '${_escapeXml(text)}\r\n'
-        '</prosody>\r\n'
-        '</voice>\r\n'
-        '</speak>';
+    final ssml = buildSsml(
+      text: text,
+      voice: voice,
+      rate: rate,
+      pitch: pitch,
+      volume: volume,
+    );
 
     final requestMsg = 'X-RequestId:$requestId\r\n'
         'Content-Type:application/ssml+xml\r\n'
@@ -173,15 +232,37 @@ class EdgeTtsClient {
 
     final audioBuilder = BytesBuilder(copy: false);
     final completer = Completer<Uint8List>();
+    var receivedTurnEnd = false;
+
+    void finish() {
+      if (completer.isCompleted) return;
+      final bytes = audioBuilder.toBytes();
+      if (bytes.isEmpty) {
+        final codeStr = ws.closeCode != null ? '${ws.closeCode}' : 'none';
+        final reasonStr = (ws.closeReason != null && ws.closeReason!.isNotEmpty)
+            ? ', reason: ${ws.closeReason}'
+            : '';
+        completer.completeError(
+          EdgeTtsException(
+            'Edge TTS zwrócił pusty strumień audio '
+            '(voiceId: $voice, closeCode: $codeStr$reasonStr, turnEnd: $receivedTurnEnd).',
+            voiceId: voice,
+            closeCode: ws.closeCode,
+            closeReason: ws.closeReason,
+          ),
+        );
+      } else {
+        completer.complete(bytes);
+      }
+    }
 
     ws.listen(
       (message) {
         if (message is String) {
           if (message.contains('Path:turn.end')) {
+            receivedTurnEnd = true;
             ws.close();
-            if (!completer.isCompleted) {
-              completer.complete(audioBuilder.toBytes());
-            }
+            finish();
           }
         } else if (message is List<int>) {
           final data =
@@ -196,15 +277,36 @@ class EdgeTtsClient {
         }
       },
       onError: (e) {
-        if (!completer.isCompleted) completer.completeError(e);
+        if (!completer.isCompleted) {
+          completer.completeError(
+            EdgeTtsException(
+              'Edge TTS błąd strumienia WebSocket '
+              '(voiceId: $voice, closeCode: ${ws.closeCode ?? 'none'}): $e',
+              voiceId: voice,
+              closeCode: ws.closeCode,
+              closeReason: ws.closeReason,
+            ),
+          );
+        }
       },
-      onDone: () {
-        if (!completer.isCompleted) completer.complete(audioBuilder.toBytes());
-      },
+      onDone: finish,
       cancelOnError: true,
     );
 
-    return completer.future;
+    try {
+      return await completer.future.timeout(
+        const Duration(seconds: 25),
+        onTimeout: () {
+          ws.close();
+          throw EdgeTtsException(
+            'Edge TTS przekroczył limit czasu 25s (voiceId: $voice).',
+            voiceId: voice,
+          );
+        },
+      );
+    } finally {
+      httpClient.close(force: true);
+    }
   }
 
   // ---------------------------------------------------------------------------

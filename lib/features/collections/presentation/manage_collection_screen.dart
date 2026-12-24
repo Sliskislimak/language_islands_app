@@ -7,6 +7,7 @@ import 'package:language_islands_app/core/models/sentence_collection.dart';
 import 'package:language_islands_app/core/theme/app_theme.dart';
 import 'package:language_islands_app/features/collections/presentation/edit_collection_json_dialog.dart';
 import 'package:language_islands_app/features/collections/presentation/prefetch_audio_dialog.dart';
+import 'package:language_islands_app/features/collections/presentation/select_target_language_dialog.dart';
 import 'package:language_islands_app/features/collections/presentation/sentence_edit_dialog.dart';
 import 'package:language_islands_app/features/collections/providers/collections_controller.dart';
 import 'package:language_islands_app/features/practice/presentation/practice_session_screen.dart';
@@ -312,6 +313,11 @@ class _ManageCollectionScreenState
             onSelected: (value) async {
               if (value == 'prefetchAudio') {
                 await showPrefetchAudioDialog(context, collection);
+              } else if (value == 'changeTargetLanguage') {
+                await showSelectTargetLanguageDialog(
+                  context,
+                  collection: collection,
+                );
               } else if (value == 'add') {
                 _openAddSentenceDialog(collection);
               } else if (value == 'editJson') {
@@ -356,6 +362,20 @@ class _ManageCollectionScreenState
                     ),
                     SizedBox(width: 10),
                     Text('Pobierz całe audio offline'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'changeTargetLanguage',
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.school_rounded,
+                      size: 20,
+                      color: AppTheme.sakuraPrimary,
+                    ),
+                    SizedBox(width: 10),
+                    Text('Zmień język tej wyspy'),
                   ],
                 ),
               ),

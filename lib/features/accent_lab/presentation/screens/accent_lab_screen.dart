@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:language_islands_app/core/models/accent_idol.dart';
 import 'package:language_islands_app/core/models/app_language.dart';
 import 'package:language_islands_app/core/providers/app_providers.dart';
+import 'package:language_islands_app/core/services/native_audio_picker_service.dart';
 import 'package:language_islands_app/core/theme/app_theme.dart';
 import 'package:language_islands_app/features/accent_lab/providers/accent_idols_controller.dart';
 import 'package:language_islands_app/features/accent_lab/providers/accent_looper_controller.dart';
@@ -41,11 +42,12 @@ class _AccentLabScreenState extends ConsumerState<AccentLabScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
   late final AccentLooperController _looper;
+  final NativeAudioPickerService _audioPicker = NativeAudioPickerService();
+  bool _isImportingClip = false;
 
   static const List<double> _speedPresets = [0.6, 0.7, 0.8, 0.9, 1.0, 1.1];
 
-  bool get _isDesktop =>
-      !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+  bool get _isIos => !kIsWeb && Platform.isIOS;
 
   @override
   void initState() {
@@ -247,42 +249,21 @@ class _AccentLabScreenState extends ConsumerState<AccentLabScreen>
         // 3. Wybór klipu audio + zakładki aktywnego idola
         _buildSectionCard(
           title: 'Klip wzorcowy',
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              IconButton(
-                tooltip: 'Odśwież listę klipów',
-                icon: const Icon(
-                  Icons.refresh_rounded,
-                  size: 18,
-                  color: AppTheme.textMuted,
-                ),
-                onPressed: () => ref.invalidate(availableAccentClipsProvider),
-              ),
-              if (_isDesktop)
-                TextButton.icon(
-                  onPressed: () => _showImportLocalClipDialog(context),
-                  icon: const Icon(
-                    Icons.folder_open_rounded,
-                    size: 16,
-                    color: AppTheme.sakuraPrimary,
-                  ),
-                  label: const Text(
-                    'Dodaj plik',
-                    style: TextStyle(
-                      color: AppTheme.sakuraPrimary,
-                      fontSize: 12,
-                    ),
-                  ),
-                ),
-            ],
+          trailing: IconButton(
+            tooltip: 'Odśwież listę klipów',
+            icon: const Icon(
+              Icons.refresh_rounded,
+              size: 18,
+              color: AppTheme.textMuted,
+            ),
+            onPressed: () => ref.invalidate(availableAccentClipsProvider),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (dropdownItems.isEmpty)
                 const Text(
-                  'Brak klipów w accent_clips/. Pobierz wyspę z klipem Warmup z Oracle Cloud lub dodaj lokalny plik .mp3/.m4a.',
+                  'Brak klipów w accent_clips/. Pobierz wyspę z klipem Warmup z Oracle Cloud lub dodaj własny plik .mp3 / .m4a.',
                   style: TextStyle(color: AppTheme.textMuted, fontSize: 13),
                 )
               else
@@ -332,6 +313,63 @@ class _AccentLabScreenState extends ConsumerState<AccentLabScreen>
                     unawaited(_looper.loadClip(value, label: p.basename(value)));
                   },
                 ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    key: const ValueKey('accent_lab_add_file_button'),
+                    onPressed: _isImportingClip
+                        ? null
+                        : () => _handleAddAudioFile(context),
+                    icon: _isImportingClip
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(
+                            Icons.folder_open_rounded,
+                            size: 16,
+                            color: AppTheme.sakuraPrimary,
+                          ),
+                    label: const Text(
+                      'Dodaj plik .mp3 / .m4a',
+                      style: TextStyle(
+                        color: AppTheme.sakuraPrimary,
+                        fontSize: 12,
+                      ),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(color: AppTheme.surfaceBorder),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    key: const ValueKey('accent_lab_download_url_button'),
+                    onPressed: _isImportingClip
+                        ? null
+                        : () => _showDownloadClipFromUrlDialog(context),
+                    icon: const Icon(
+                      Icons.link_rounded,
+                      size: 16,
+                      color: AppTheme.greenMatcha,
+                    ),
+                    label: const Text(
+                      'Pobierz z linku URL',
+                      style: TextStyle(
+                        color: AppTheme.greenMatcha,
+                        fontSize: 12,
+                      ),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(color: AppTheme.surfaceBorder),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ),
+                ],
+              ),
               if (activeIdol != null && activeIdol.clipBookmarks.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 Text(
@@ -1357,6 +1395,138 @@ class _AccentLabScreenState extends ConsumerState<AccentLabScreen>
         ],
       ),
     );
+  }
+
+  Future<void> _handleAddAudioFile(BuildContext context) async {
+    if (!_isIos) {
+      await _showImportLocalClipDialog(context);
+      return;
+    }
+
+    setState(() => _isImportingClip = true);
+    try {
+      final relPath = await _audioPicker.pickAudioFileOnIos();
+      if (!mounted) return;
+      if (relPath == null || relPath.trim().isEmpty) return;
+
+      ref.invalidate(availableAccentClipsProvider);
+      await _looper.loadClip(relPath, label: p.basename(relPath));
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Dodano klip: ${p.basename(relPath)}'),
+          backgroundColor: AppTheme.surfaceElevated,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Nie udało się dodać pliku audio: $e'),
+          backgroundColor: Colors.redAccent.shade700,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isImportingClip = false);
+    }
+  }
+
+  Future<void> _showDownloadClipFromUrlDialog(BuildContext context) async {
+    final urlController = TextEditingController();
+    String? error;
+    var isDownloading = false;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              backgroundColor: AppTheme.surface,
+              title: const Text(
+                'Pobierz klip z linku URL',
+                style: TextStyle(color: AppTheme.textLight, fontSize: 16),
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    key: const ValueKey('accent_lab_url_input'),
+                    controller: urlController,
+                    enabled: !isDownloading,
+                    style: const TextStyle(color: AppTheme.textLight),
+                    decoration: const InputDecoration(
+                      labelText: 'Bezpośredni link (.mp3 / .m4a / .wav)',
+                      hintText: 'https://example.com/clip.mp3',
+                      labelStyle: TextStyle(color: AppTheme.textMuted),
+                    ),
+                  ),
+                  if (isDownloading) ...[
+                    const SizedBox(height: 12),
+                    const LinearProgressIndicator(
+                      color: AppTheme.sakuraPrimary,
+                    ),
+                  ],
+                  if (error != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      error!,
+                      style: const TextStyle(
+                        color: Colors.redAccent,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: isDownloading
+                      ? null
+                      : () => Navigator.of(dialogContext).pop(),
+                  child: const Text('Anuluj'),
+                ),
+                FilledButton(
+                  onPressed: isDownloading
+                      ? null
+                      : () async {
+                          setDialogState(() {
+                            isDownloading = true;
+                            error = null;
+                          });
+                          try {
+                            final rel = await _audioPicker
+                                .downloadAudioFromUrl(urlController.text);
+                            ref.invalidate(availableAccentClipsProvider);
+                            if (!dialogContext.mounted) return;
+                            Navigator.of(dialogContext).pop();
+                            await _looper.loadClip(
+                              rel,
+                              label: p.basename(rel),
+                            );
+                          } catch (e) {
+                            if (!dialogContext.mounted) return;
+                            setDialogState(() {
+                              isDownloading = false;
+                              error = e
+                                  .toString()
+                                  .replaceFirst('FormatException: ', '');
+                            });
+                          }
+                        },
+                  child: const Text('Pobierz'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    urlController.dispose();
   }
 
   Future<void> _showImportLocalClipDialog(BuildContext context) async {

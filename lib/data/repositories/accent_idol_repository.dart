@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:language_islands_app/core/models/accent_idol.dart';
 import 'package:language_islands_app/core/models/sentence_collection.dart';
 import 'package:language_islands_app/core/services/audio_path_resolver.dart';
+import 'package:language_islands_app/core/services/native_audio_picker_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -102,13 +103,16 @@ class AccentIdolRepository {
     final rawBase = (preferredName != null && preferredName.trim().isNotEmpty)
         ? preferredName.trim()
         : p.basename(cleaned);
-    final sanitizedName = _sanitizeClipFilename(rawBase, fallbackExt: ext);
+    final safeFileName = NativeAudioPickerService.buildSafeClipFilename(
+      rawBase,
+      fallbackExt: ext,
+    );
 
     final docs = await _getDocsDir();
     final clipsDir = Directory(p.join(docs.path, 'accent_clips'));
     await clipsDir.create(recursive: true);
 
-    final destFile = File(p.join(clipsDir.path, 'custom_$sanitizedName'));
+    final destFile = File(p.join(clipsDir.path, safeFileName));
     final tmpFile = File('${destFile.path}.tmp');
 
     try {
@@ -162,29 +166,6 @@ class AccentIdolRepository {
 
     final sorted = result.toList()..sort();
     return sorted;
-  }
-
-  static String _sanitizeClipFilename(
-    String rawName, {
-    required String fallbackExt,
-  }) {
-    final trimmed = rawName.trim();
-    if (trimmed.isEmpty ||
-        trimmed.contains('..') ||
-        trimmed.contains('/') ||
-        trimmed.contains('\\')) {
-      throw const FormatException(
-        'Niebezpieczna nazwa pliku klipu (niedozwolone znaki ścieżki).',
-      );
-    }
-    var sanitized = trimmed.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
-    if (sanitized.contains('..') || sanitized == '.' || sanitized == '..') {
-      throw const FormatException('Nieprawidłowa nazwa pliku klipu.');
-    }
-    if (!_allowedClipExtensions.contains(p.extension(sanitized).toLowerCase())) {
-      sanitized = '$sanitized$fallbackExt';
-    }
-    return sanitized;
   }
 
   List<AccentIdol> _enforceSingleActivePerLanguage(

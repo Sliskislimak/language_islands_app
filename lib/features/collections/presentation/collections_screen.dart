@@ -58,23 +58,6 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
         ),
         backgroundColor: AppTheme.bgDark,
         actions: [
-          IconButton(
-            tooltip: 'Język nauki (docelowy)',
-            onPressed: () => showSelectTargetLanguageDialog(context),
-            icon: const Icon(
-              Icons.school_rounded,
-              color: AppTheme.sakuraPrimary,
-            ),
-          ),
-          IconButton(
-            key: const ValueKey('appbar_voice_settings_button'),
-            tooltip: 'Głos lektora tłumaczenia',
-            onPressed: () => showSelectTranslationVoiceDialog(context),
-            icon: const Icon(
-              Icons.record_voice_over_rounded,
-              color: AppTheme.sakuraPrimary,
-            ),
-          ),
           if (enableOracleSync)
             IconButton(
               key: const ValueKey('appbar_oracle_islands_button'),
@@ -92,28 +75,6 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
               ),
             ),
           IconButton(
-            tooltip: 'Zdalna baza zdań / Synchronizacja',
-            onPressed: () => showRemoteSyncDialog(context),
-            icon: const Icon(
-              Icons.cloud_sync_rounded,
-              color: AppTheme.greenMatcha,
-            ),
-          ),
-          IconButton(
-            tooltip: 'Twój Plan i Harmonogram Dnia',
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const StudyPlansScreen(),
-                ),
-              );
-            },
-            icon: const Icon(
-              Icons.calendar_today_rounded,
-              color: AppTheme.textLight,
-            ),
-          ),
-          IconButton(
             key: const ValueKey('appbar_settings_button'),
             tooltip: 'Ustawienia (TTS, BYOK, Moduły)',
             onPressed: () {
@@ -129,6 +90,7 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
             ),
           ),
           PopupMenuButton<_CollectionsMenuAction>(
+            key: const ValueKey('appbar_more_menu_button'),
             tooltip: 'Więcej opcji',
             icon: const Icon(Icons.more_vert_rounded),
             color: AppTheme.surfaceElevated,
@@ -154,6 +116,12 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
                   );
                 case _CollectionsMenuAction.remoteSync:
                   showRemoteSyncDialog(context);
+                case _CollectionsMenuAction.studyPlans:
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const StudyPlansScreen(),
+                    ),
+                  );
                 case _CollectionsMenuAction.importJson:
                   _openImportDialog(context, ref);
                 case _CollectionsMenuAction.dailyHistory:
@@ -229,6 +197,13 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
                 child: _PopupMenuRow(
                   icon: Icons.cloud_sync_rounded,
                   label: 'Zdalna baza zdań / Synchronizacja',
+                ),
+              ),
+              const PopupMenuItem(
+                value: _CollectionsMenuAction.studyPlans,
+                child: _PopupMenuRow(
+                  icon: Icons.calendar_today_rounded,
+                  label: 'Twój Plan i Harmonogram Dnia',
                 ),
               ),
               const PopupMenuItem(
@@ -323,64 +298,68 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-                child: Row(
-                  children: [
-                    ChoiceChip(
-                      key: const ValueKey('collections_filter_active_lang'),
-                      label: Text('Tylko $langLabel'),
-                      selected: !_showAllLanguages,
-                      showCheckmark: false,
-                      selectedColor:
-                          AppTheme.sakuraPrimary.withValues(alpha: 0.2),
-                      backgroundColor: AppTheme.surface,
-                      side: BorderSide(
-                        color: !_showAllLanguages
-                            ? AppTheme.sakuraPrimary
-                            : AppTheme.surfaceBorder,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      ChoiceChip(
+                        key: const ValueKey('collections_filter_active_lang'),
+                        label: Text('Tylko $langLabel'),
+                        selected: !_showAllLanguages,
+                        showCheckmark: false,
+                        selectedColor:
+                            AppTheme.sakuraPrimary.withValues(alpha: 0.2),
+                        backgroundColor: AppTheme.surface,
+                        side: BorderSide(
+                          color: !_showAllLanguages
+                              ? AppTheme.sakuraPrimary
+                              : AppTheme.surfaceBorder,
+                        ),
+                        labelStyle: TextStyle(
+                          color: !_showAllLanguages
+                              ? AppTheme.sakuraPrimary
+                              : AppTheme.textMuted,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) {
+                          if (_showAllLanguages) {
+                            setState(() => _showAllLanguages = false);
+                          }
+                        },
                       ),
-                      labelStyle: TextStyle(
-                        color: !_showAllLanguages
-                            ? AppTheme.sakuraPrimary
-                            : AppTheme.textMuted,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
+                      ChoiceChip(
+                        key: const ValueKey('collections_filter_all_langs'),
+                        label: Text('Wszystkie (${collections.length})'),
+                        selected: _showAllLanguages,
+                        showCheckmark: false,
+                        selectedColor:
+                            AppTheme.sakuraPrimary.withValues(alpha: 0.2),
+                        backgroundColor: AppTheme.surface,
+                        side: BorderSide(
+                          color: _showAllLanguages
+                              ? AppTheme.sakuraPrimary
+                              : AppTheme.surfaceBorder,
+                        ),
+                        labelStyle: TextStyle(
+                          color: _showAllLanguages
+                              ? AppTheme.sakuraPrimary
+                              : AppTheme.textMuted,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) {
+                          if (!_showAllLanguages) {
+                            setState(() => _showAllLanguages = true);
+                          }
+                        },
                       ),
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) {
-                        if (_showAllLanguages) {
-                          setState(() => _showAllLanguages = false);
-                        }
-                      },
-                    ),
-                    const SizedBox(width: 8),
-                    ChoiceChip(
-                      key: const ValueKey('collections_filter_all_langs'),
-                      label: Text('Wszystkie (${collections.length})'),
-                      selected: _showAllLanguages,
-                      showCheckmark: false,
-                      selectedColor:
-                          AppTheme.sakuraPrimary.withValues(alpha: 0.2),
-                      backgroundColor: AppTheme.surface,
-                      side: BorderSide(
-                        color: _showAllLanguages
-                            ? AppTheme.sakuraPrimary
-                            : AppTheme.surfaceBorder,
-                      ),
-                      labelStyle: TextStyle(
-                        color: _showAllLanguages
-                            ? AppTheme.sakuraPrimary
-                            : AppTheme.textMuted,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) {
-                        if (!_showAllLanguages) {
-                          setState(() => _showAllLanguages = true);
-                        }
-                      },
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
               Expanded(
@@ -394,7 +373,7 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
                             setState(() => _showAllLanguages = true),
                       )
                     : ListView.separated(
-                        padding: const EdgeInsets.all(16),
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
                         itemCount: filtered.length,
                         separatorBuilder: (_, __) => const SizedBox(height: 10),
                         itemBuilder: (context, index) {
@@ -553,9 +532,7 @@ class _CollectionTile extends ConsumerWidget {
     final langCode = collection.translationLanguage ?? defaultLang;
     final lang = AppLanguage.fromCode(langCode);
 
-    final defaultTarget =
-        ref.watch(defaultTargetLanguageProvider).valueOrNull ?? 'ja';
-    final targetLangCode = collection.targetLanguage ?? defaultTarget;
+    final targetLangCode = collection.effectiveTargetLanguage;
     final targetLang = AppLanguage.fromCode(targetLangCode);
 
     final stats = collection.stats;
@@ -784,7 +761,7 @@ class _CollectionTile extends ConsumerWidget {
                             value: _CollectionTileAction.changeTargetLanguage,
                             child: _PopupMenuRow(
                               icon: Icons.school_rounded,
-                              label: 'Język nauki (docelowy)',
+                              label: 'Zmień język tej wyspy',
                             ),
                           ),
                           const PopupMenuItem(
@@ -1007,6 +984,7 @@ enum _CollectionsMenuAction {
   oracleIslands,
   aiCoach,
   remoteSync,
+  studyPlans,
   importJson,
   dailyHistory,
   metrics,

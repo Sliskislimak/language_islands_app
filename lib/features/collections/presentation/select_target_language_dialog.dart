@@ -61,22 +61,26 @@ class SelectTargetLanguageDialog extends ConsumerWidget {
                     ),
                   ),
                   const SizedBox(width: 12),
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Język nauki (docelowy)',
-                          style: TextStyle(
+                          collection != null
+                              ? 'Zmień język tej wyspy'
+                              : 'Język nauki (docelowy)',
+                          style: const TextStyle(
                             color: AppTheme.textLight,
                             fontSize: 18,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
-                        SizedBox(height: 2),
+                        const SizedBox(height: 2),
                         Text(
-                          'Wybierz język, którego się uczysz (zdania & audio)',
-                          style: TextStyle(
+                          collection != null
+                              ? 'Zmienia język wyłącznie wyspy „${collection!.title}”'
+                              : 'Przełącza aktywną przestrzeń roboczą (nie zmienia istniejących wysp)',
+                          style: const TextStyle(
                             color: AppTheme.textMuted,
                             fontSize: 12,
                           ),
@@ -243,29 +247,23 @@ class SelectTargetLanguageDialog extends ConsumerWidget {
     WidgetRef ref,
     AppLanguage lang,
   ) async {
-    // 1. Zapisz jako domyślny język docelowy w ustawieniach
-    await ref
-        .read(defaultTargetLanguageProvider.notifier)
-        .setLanguage(lang.code);
-
-    // 2. Jeśli mamy konkretną kolekcję, zapisz w niej
     if (collection != null) {
+      // Zmiana języka wyłącznie dla tej jednej wyspy (nigdy nie nadpisuje innych ani globalnego workspace)
       await ref
           .read(collectionsControllerProvider.notifier)
           .setTargetLanguageForCollection(collection!.id, lang.code);
-    } else {
-      // Jeśli ustawiane globalnie z paska głównego, zaktualizuj też wszystkie kolekcje
-      await ref
-          .read(collectionsControllerProvider.notifier)
-          .setTargetLanguageForAllCollections(lang.code);
-    }
 
-    // 3. Jeśli sesja ćwiczeń jest aktualnie aktywna, zaktualizuj natychmiast lektora sesji
-    final session = ref.read(practiceSessionProvider);
-    if (session != null) {
+      final session = ref.read(practiceSessionProvider);
+      if (session != null && session.collection.id == collection!.id) {
+        await ref
+            .read(practiceSessionProvider.notifier)
+            .setTargetLanguage(lang.code);
+      }
+    } else {
+      // Globalny przełącznik aktywnej przestrzeni roboczej — NIGDY nie zmienia istniejących wysp
       await ref
-          .read(practiceSessionProvider.notifier)
-          .setTargetLanguage(lang.code);
+          .read(defaultTargetLanguageProvider.notifier)
+          .setLanguage(lang.code);
     }
 
     if (!context.mounted) return;
@@ -275,7 +273,9 @@ class SelectTargetLanguageDialog extends ConsumerWidget {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Ustawiono język nauki: ${lang.flagEmoji} ${lang.name} (${lang.voiceDisplayName} Neural)',
+          collection != null
+              ? 'Zmieniono język wyspy „${collection!.title}” na ${lang.flagEmoji} ${lang.name}'
+              : 'Aktywny język przestrzeni: ${lang.flagEmoji} ${lang.name}',
         ),
         backgroundColor: AppTheme.surfaceElevated,
         duration: const Duration(seconds: 2),

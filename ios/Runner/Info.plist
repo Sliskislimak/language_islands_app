@@ -12,6 +12,10 @@
 	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Aplikacja potrzebuje dostępu do mikrofonu, aby nagrywać wymowę zdań dla Twojej kolekcji i dzielić się nią z partnerem.</string>
 	<key>CFBundleDisplayName</key>

@@ -19,14 +19,20 @@ class EdgeFreeTtsProvider implements TtsProvider {
     if (voice.isEmpty) {
       throw const TtsException('Brak wybranego głosu dla Edge TTS.');
     }
-    final bytes = await EdgeTtsClient.synthesize(
-      text: text,
-      voice: voice,
-      locale: profile.locale,
-    );
-    if (bytes.isEmpty) {
-      throw const TtsException('Edge TTS zwrócił pusty strumień audio.');
+    try {
+      final bytes = await EdgeTtsClient.synthesize(
+        text: text,
+        voice: voice,
+        locale: profile.locale,
+      );
+      if (bytes.isEmpty) {
+        throw TtsException(
+          'Edge TTS zwrócił pusty strumień audio (voiceId: $voice).',
+        );
+      }
+      return bytes;
+    } on EdgeTtsException catch (e) {
+      throw TtsException(e.message);
     }
-    return bytes;
   }
 }

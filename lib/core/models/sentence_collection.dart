@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:language_islands_app/core/models/sentence.dart';
+import 'package:language_islands_app/core/services/language_detector.dart';
 
 class SentenceCollection {
   const SentenceCollection({
@@ -29,10 +30,12 @@ class SentenceCollection {
   final DateTime? lastSyncedAt;
   final String? warmupAudioPath;
 
-  String get effectiveTargetLanguage =>
-      (targetLanguage != null && targetLanguage!.trim().isNotEmpty)
-          ? targetLanguage!.trim().toLowerCase()
-          : 'ja';
+  String get effectiveTargetLanguage {
+    if (targetLanguage != null && targetLanguage!.trim().isNotEmpty) {
+      return targetLanguage!.trim().toLowerCase();
+    }
+    return LanguageDetector.detectForCollection(this, fallbackLanguage: 'ja');
+  }
 
   String get effectiveTranslationLanguage =>
       (translationLanguage != null && translationLanguage!.trim().isNotEmpty)
@@ -130,28 +133,39 @@ class SentenceCollection {
       parsedSync = DateTime.tryParse(map['lastSyncedAt'].toString());
     }
 
+    final parsedTags = _tags(map['tags']);
+    final parsedSentences = [
+      for (final item in rawSentences)
+        if (item is Map<String, dynamic>)
+          Sentence.fromMap(item)
+        else if (item is Map)
+          Sentence.fromMap(Map<String, dynamic>.from(item))
+        else
+          throw FormatException(
+            'Collection "$id" contains a sentence that is not an object.',
+          ),
+    ];
+
+    final resolvedTarget = rawTarget?.toLowerCase() ??
+        LanguageDetector.detect(
+          sentences: parsedSentences,
+          title: title,
+          tags: parsedTags,
+          fallbackLanguage: 'ja',
+        );
+
     return SentenceCollection(
       id: id,
       title: title,
       cefrLevel: _cefrLevel(map['cefrLevel']),
-      tags: _tags(map['tags']),
+      tags: parsedTags,
       isCustomIsland: map['isCustomIsland'] == true,
-      targetLanguage: rawTarget ?? 'ja',
+      targetLanguage: resolvedTarget,
       translationLanguage: rawTranslation,
       remoteSourceUrl: rawRemoteUrl,
       lastSyncedAt: parsedSync,
       warmupAudioPath: _optionalString(map['warmupAudioPath']),
-      sentences: [
-        for (final item in rawSentences)
-          if (item is Map<String, dynamic>)
-            Sentence.fromMap(item)
-          else if (item is Map)
-            Sentence.fromMap(Map<String, dynamic>.from(item))
-          else
-            throw FormatException(
-              'Collection "$id" contains a sentence that is not an object.',
-            ),
-      ],
+      sentences: parsedSentences,
     );
   }
 

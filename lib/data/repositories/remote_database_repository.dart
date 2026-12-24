@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:language_islands_app/core/models/remote_database_config.dart';
 import 'package:language_islands_app/core/models/sentence.dart';
 import 'package:language_islands_app/core/models/sentence_collection.dart';
+import 'package:language_islands_app/core/services/language_detector.dart';
 import 'package:language_islands_app/data/repositories/collection_repository.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -185,15 +186,24 @@ class RemoteDatabaseRepository {
             );
           }
 
+          final detectedTitle = colId == 'remote_default'
+              ? 'Zdalna kolekcja'
+              : 'Kolekcja $colId';
+          final detectedTarget = LanguageDetector.detect(
+            sentences: sentences,
+            title: detectedTitle,
+            tags: const ['zdalna_baza'],
+            fallbackLanguage: 'pl',
+          );
           collections.add(
             SentenceCollection(
               id: colId,
-              title: colId == 'remote_default' ? 'Zdalna kolekcja' : 'Kolekcja $colId',
+              title: detectedTitle,
               cefrLevel: 'A1',
               tags: ['zdalna_baza'],
               isCustomIsland: true,
-              targetLanguage: 'pl',
-              translationLanguage: 'ja',
+              targetLanguage: detectedTarget,
+              translationLanguage: detectedTarget == 'ja' ? 'pl' : 'ja',
               remoteSourceUrl: fallbackSourceUrl,
               sentences: sentences,
             ),
@@ -624,6 +634,15 @@ class RemoteDatabaseRepository {
     final targetUrl = (overrideUrl ?? config.url).trim();
     final targetKey = (overrideApiKey ?? config.apiKey).trim();
 
+    final detectedLangForSentence = LanguageDetector.detect(
+      sentences: [sentence],
+      title: collectionTitle ?? '',
+      tags: const ['wspólne'],
+      fallbackLanguage: 'pl',
+    );
+    final detectedTranslationForSentence =
+        detectedLangForSentence == 'ja' ? 'pl' : 'ja';
+
     // 1. If remote URL is not configured, save locally
     if (targetUrl.isEmpty) {
       final existingCol = await collectionRepo.getById(collectionId);
@@ -635,8 +654,8 @@ class RemoteDatabaseRepository {
             tags: const ['wspólne'],
             isCustomIsland: true,
             sentences: const [],
-            targetLanguage: sentence.katakana != null ? 'ja' : 'pl',
-            translationLanguage: sentence.katakana != null ? 'pl' : 'ja',
+            targetLanguage: detectedLangForSentence,
+            translationLanguage: detectedTranslationForSentence,
           );
 
       final sentences = List<Sentence>.from(col.sentences);
@@ -688,8 +707,8 @@ class RemoteDatabaseRepository {
               tags: const ['wspólne', 'zdalna_baza'],
               isCustomIsland: true,
               sentences: const [],
-              targetLanguage: sentence.katakana != null ? 'ja' : 'pl',
-              translationLanguage: sentence.katakana != null ? 'pl' : 'ja',
+              targetLanguage: detectedLangForSentence,
+              translationLanguage: detectedTranslationForSentence,
               remoteSourceUrl: targetUrl,
             );
       }

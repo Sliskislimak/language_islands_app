@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:language_islands_app/core/models/sentence.dart';
 import 'package:language_islands_app/core/models/sentence_collection.dart';
 import 'package:language_islands_app/core/services/audio_path_resolver.dart';
+import 'package:language_islands_app/core/services/language_detector.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -33,10 +34,29 @@ class CollectionRepository {
     String? title,
   }) {
     return _enqueue(() async {
+      final decoded = jsonDecode(jsonStr);
+      final hasExplicitTarget = decoded is Map &&
+          _hasExplicitTargetLanguage(decoded);
       var imported = SentenceCollection.fromJsonString(jsonStr);
       final trimmedTitle = title?.trim();
       if (trimmedTitle != null && trimmedTitle.isNotEmpty) {
         imported = imported.copyWith(title: trimmedTitle);
+      }
+
+      final repairedLang = LanguageDetector.suggestedRepairLanguage(
+        imported,
+        hadExplicitTargetLanguage: hasExplicitTarget,
+      );
+      if (repairedLang != null) {
+        imported = imported.copyWith(targetLanguage: repairedLang);
+      } else if (imported.targetLanguage == null ||
+          imported.targetLanguage!.trim().isEmpty) {
+        imported = imported.copyWith(
+          targetLanguage: LanguageDetector.detectForCollection(
+            imported,
+            fallbackLanguage: 'ja',
+          ),
+        );
       }
 
       final all = await _loadAllUnlocked();
@@ -401,21 +421,56 @@ class CollectionRepository {
   }
 
   Future<SentenceCollection?> _readCollectionFileWithBackup(File file) async {
+    Future<SentenceCollection?> parseAndRepair(String raw) async {
+      final decoded = jsonDecode(raw);
+      final hadExplicitTarget =
+          decoded is Map && _hasExplicitTargetLanguage(decoded);
+      var col = SentenceCollection.fromJsonString(raw);
+      final repairLang = LanguageDetector.suggestedRepairLanguage(
+        col,
+        hadExplicitTargetLanguage: hadExplicitTarget,
+      );
+      if (repairLang != null &&
+          repairLang != (col.targetLanguage?.trim().toLowerCase() ?? '')) {
+        col = col.copyWith(targetLanguage: repairLang);
+        try {
+          await _writeCollection(col);
+        } catch (_) {
+          // Best-effort persistence on read-only storage
+        }
+      } else if (!hadExplicitTarget &&
+          col.targetLanguage != null &&
+          col.targetLanguage!.trim().isNotEmpty) {
+        try {
+          await _writeCollection(col);
+        } catch (_) {}
+      }
+      return col;
+    }
+
     try {
       final jsonStr = await file.readAsString();
-      return SentenceCollection.fromJsonString(jsonStr);
+      return await parseAndRepair(jsonStr);
     } on Object {
       final backup = File('${file.path}.bak');
       if (await backup.exists()) {
         try {
           final raw = await backup.readAsString();
-          return SentenceCollection.fromJsonString(raw);
+          return await parseAndRepair(raw);
         } on Object {
           return null;
         }
       }
       return null;
     }
+  }
+
+  static bool _hasExplicitTargetLanguage(Map<dynamic, dynamic> map) {
+    final raw = map['targetLanguage'] ??
+        map['targetLang'] ??
+        map['learningLanguage'] ??
+        map['learningLang'];
+    return raw is String && raw.trim().isNotEmpty;
   }
 
   Future<void> _writeCollection(SentenceCollection collection) async {

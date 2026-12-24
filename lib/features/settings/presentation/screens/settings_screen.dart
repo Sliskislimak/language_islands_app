@@ -4,10 +4,12 @@ import 'package:language_islands_app/core/models/app_language.dart';
 import 'package:language_islands_app/core/models/app_settings.dart';
 import 'package:language_islands_app/core/models/local_api_keys.dart';
 import 'package:language_islands_app/core/models/oracle_island_models.dart';
+import 'package:language_islands_app/core/models/sentence_collection.dart';
 import 'package:language_islands_app/core/models/tts_voice_profile.dart';
 import 'package:language_islands_app/core/providers/app_providers.dart';
 import 'package:language_islands_app/core/services/tts/elevenlabs_tts_provider.dart';
 import 'package:language_islands_app/core/theme/app_theme.dart';
+import 'package:language_islands_app/features/collections/providers/collections_controller.dart';
 import 'package:language_islands_app/features/collections/providers/language_settings_controller.dart';
 import 'package:language_islands_app/features/settings/providers/app_settings_controller.dart';
 
@@ -352,6 +354,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final settingsAsync = ref.watch(appSettingsProvider);
     final keysAsync = ref.watch(localApiKeysProvider);
     final unlockedLanguages = ref.watch(unlockedLanguagesProvider);
+    final collections = ref.watch(collectionsControllerProvider).valueOrNull ??
+        const <SentenceCollection>[];
     final defaultTarget =
         ref.watch(defaultTargetLanguageProvider).valueOrNull ?? 'ja';
 
@@ -390,7 +394,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const SizedBox(height: 16),
                 _buildFeatureFlagsSection(settings),
                 const SizedBox(height: 16),
-                _buildTargetTtsSection(settings, unlockedLanguages),
+                _buildTargetTtsSection(
+                  settings,
+                  unlockedLanguages,
+                  collections,
+                ),
                 const SizedBox(height: 16),
                 _buildTranslationTtsSection(unlockedLanguages),
                 const SizedBox(height: 16),
@@ -507,12 +515,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Widget _buildTargetTtsSection(
     AppSettings settings,
     List<AppLanguage> unlockedLanguages,
+    List<SentenceCollection> collections,
   ) {
-    final languages = unlockedLanguages.isNotEmpty
-        ? unlockedLanguages
-        : AppLanguage.supportedLanguages;
+    final targetCodes = <String>{
+      ...unlockedLanguages.map((l) => l.code),
+      ...collections.map((c) => c.effectiveTargetLanguage),
+      'ja',
+      _selectedTargetLangCode,
+    };
+    final languages = AppLanguage.supportedLanguages
+        .where((l) => targetCodes.contains(l.code))
+        .toList();
     final currentLang = AppLanguage.fromCode(_selectedTargetLangCode) ??
-        languages.first;
+        (languages.isNotEmpty ? languages.first : AppLanguage.japanese);
 
     return _SettingsCard(
       title: '2. Silnik TTS — Język docelowy',
@@ -802,13 +817,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   // Sekcja 3: Silnik TTS (Tłumaczenie / Podpowiedź)
   // ---------------------------------------------------------------------------
   Widget _buildTranslationTtsSection(List<AppLanguage> unlockedLanguages) {
-    final polishLang = AppLanguage.polish;
-    final allTransVoices = <EdgeVoiceOption>[
-      ...polishLang.allEdgeVoices,
-      ...AppLanguage.english.allEdgeVoices,
-      for (final lang in unlockedLanguages)
-        if (lang.code != 'pl' && lang.code != 'en') ...lang.allEdgeVoices,
-    ];
+    final selectedTransLangCode =
+        _transLocale.split('-').first.trim().toLowerCase();
+    final transLangCodes = <String>{
+      'pl',
+      'en',
+      ...unlockedLanguages.map((l) => l.code),
+      if (selectedTransLangCode.isNotEmpty) selectedTransLangCode,
+    };
+    final transLanguages = AppLanguage.supportedLanguages
+        .where((l) => transLangCodes.contains(l.code))
+        .toList();
+    final selectedTransLang = AppLanguage.fromCode(selectedTransLangCode) ??
+        AppLanguage.polish;
+    final transVoicesForLang = selectedTransLang.allEdgeVoices;
 
     return _SettingsCard(
       title: '3. Silnik TTS — Tłumaczenie / Podpowiedź',
@@ -835,8 +857,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               _transProvider = next;
               if (next == TtsProviderType.edgeFree &&
                   _transVoiceIdCtrl.text.trim().isEmpty) {
-                _transVoiceIdCtrl.text = 'pl-PL-MarekNeural';
-                _transLocale = 'pl-PL';
+                _transVoiceIdCtrl.text = selectedTransLang.voiceName;
+                _transLocale = selectedTransLang.locale;
               }
             });
           },
@@ -845,12 +867,49 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           const SizedBox(height: 10),
           if (_transProvider == TtsProviderType.edgeFree ||
               _transProvider == TtsProviderType.azure) ...[
+            const _FieldLabel('Język tłumaczenia'),
+            const SizedBox(height: 6),
             Wrap(
               spacing: 6,
               runSpacing: 6,
-              children: allTransVoices.take(6).map((opt) {
+              children: transLanguages.map((lang) {
+                final selected = lang.code == selectedTransLang.code;
+                return ChoiceChip(
+                  key: ValueKey('settings_trans_lang_${lang.code}'),
+                  label: Text('${lang.flagEmoji} ${lang.name} (${lang.code})'),
+                  selected: selected,
+                  selectedColor: AppTheme.yellowPrompt.withValues(alpha: 0.2),
+                  backgroundColor: AppTheme.surfaceElevated,
+                  labelStyle: TextStyle(
+                    color: selected ? AppTheme.yellowPrompt : AppTheme.textMuted,
+                    fontSize: 12,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+                  ),
+                  side: BorderSide(
+                    color: selected
+                        ? AppTheme.yellowPrompt
+                        : AppTheme.surfaceBorder,
+                  ),
+                  onSelected: (_) {
+                    setState(() {
+                      _transLocale = lang.locale;
+                      _transVoiceIdCtrl.text = lang.voiceName;
+                    });
+                  },
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 10),
+            _FieldLabel('Głosy dla tłumaczenia (${selectedTransLang.name})'),
+            const SizedBox(height: 6),
+            Wrap(
+              key: const ValueKey('settings_trans_voice_presets'),
+              spacing: 6,
+              runSpacing: 6,
+              children: transVoicesForLang.map((opt) {
                 final selected = _transVoiceIdCtrl.text.trim() == opt.voiceName;
                 return ChoiceChip(
+                  key: ValueKey('settings_trans_voice_${opt.voiceName}'),
                   label: Text(opt.fullLabel),
                   selected: selected,
                   selectedColor: AppTheme.yellowPrompt.withValues(alpha: 0.2),
@@ -867,10 +926,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   onSelected: (_) {
                     setState(() {
                       _transVoiceIdCtrl.text = opt.voiceName;
-                      final parts = opt.voiceName.split('-');
-                      if (parts.length >= 2) {
-                        _transLocale = '${parts[0]}-${parts[1]}';
-                      }
+                      _transLocale = selectedTransLang.locale;
                     });
                   },
                 );
@@ -883,7 +939,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             style: const TextStyle(color: AppTheme.textLight, fontSize: 13),
             decoration: _inputDecoration(
               label: 'Voice ID (tłumaczenie)',
-              hint: 'pl-PL-MarekNeural',
+              hint: selectedTransLang.voiceName,
             ),
           ),
           if (_transProvider == TtsProviderType.openAiCompatible) ...[
@@ -1007,6 +1063,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   // ---------------------------------------------------------------------------
   // Sekcja 5: Serwer Oracle Cloud / Second Brain
   // ---------------------------------------------------------------------------
+  static const String _defaultOracleUrl =
+      'https://second-brain-hub.tailbdc6f9.ts.net:8449';
+
   Widget _buildOracleSection() {
     return _SettingsCard(
       title: '5. Serwer Oracle Cloud / Second Brain',
@@ -1015,14 +1074,38 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       icon: Icons.dns_outlined,
       children: [
         TextField(
+          key: const ValueKey('settings_oracle_url_field'),
           controller: _oracleUrlCtrl,
           style: const TextStyle(color: AppTheme.textLight, fontSize: 13),
           decoration: _inputDecoration(
             label: 'Server Base URL',
-            hint: 'https://second-brain-hub.tailbdc6f9.ts.net:8449',
+            hint: _defaultOracleUrl,
           ),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 6),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            key: const ValueKey('settings_oracle_default_url_button'),
+            onPressed: () {
+              setState(() {
+                _oracleUrlCtrl.text = _defaultOracleUrl;
+              });
+            },
+            style: TextButton.styleFrom(
+              foregroundColor: AppTheme.sakuraPrimary,
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            icon: const Icon(Icons.auto_fix_high_rounded, size: 14),
+            label: const Text(
+              'Wstaw domyślny URL',
+              style: TextStyle(fontSize: 12),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
         _SecretField(
           controller: _oracleTokenCtrl,
           label: 'Auth Token (zapisywany wyłącznie lokalnie)',
@@ -1059,32 +1142,46 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         const SizedBox(height: 12),
         Row(
           children: [
-            Expanded(
-              child: FilledButton.icon(
-                onPressed: _saveOracleConfig,
-                icon: const Icon(Icons.save_outlined, size: 16),
-                label: const Text('Zapisz konfigurację'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppTheme.sakuraPrimary,
-                  foregroundColor: AppTheme.bgDark,
-                ),
+            FilledButton.icon(
+              key: const ValueKey('settings_save_oracle_button'),
+              onPressed: _saveOracleConfig,
+              icon: const Icon(Icons.save_outlined, size: 16),
+              label: const Text(
+                'Zapisz',
+                maxLines: 1,
+                softWrap: false,
+              ),
+              style: FilledButton.styleFrom(
+                backgroundColor: AppTheme.sakuraPrimary,
+                foregroundColor: AppTheme.bgDark,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               ),
             ),
             const SizedBox(width: 10),
-            OutlinedButton.icon(
-              key: const ValueKey('settings_test_oracle_button'),
-              onPressed: _isTestingOracle ? null : _testOracleConnection,
-              icon: _isTestingOracle
-                  ? const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.wifi_tethering_rounded, size: 16),
-              label: const Text('Testuj połączenie'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: AppTheme.greenMatcha,
-                side: const BorderSide(color: AppTheme.surfaceBorder),
+            Expanded(
+              child: OutlinedButton.icon(
+                key: const ValueKey('settings_test_oracle_button'),
+                onPressed: _isTestingOracle ? null : _testOracleConnection,
+                icon: _isTestingOracle
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.wifi_tethering_rounded, size: 16),
+                label: const Text(
+                  'Testuj połączenie',
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppTheme.greenMatcha,
+                  side: const BorderSide(color: AppTheme.surfaceBorder),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                ),
               ),
             ),
           ],
@@ -1134,44 +1231,46 @@ class _SettingsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
+    return Material(
+      color: AppTheme.surface,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppTheme.surfaceBorder),
+        side: const BorderSide(color: AppTheme.surfaceBorder),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 18, color: AppTheme.sakuraPrimary),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  title,
-                  style: const TextStyle(
-                    color: AppTheme.textLight,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 18, color: AppTheme.sakuraPrimary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      color: AppTheme.textLight,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            subtitle,
-            style: const TextStyle(
-              color: AppTheme.textMuted,
-              fontSize: 12,
-              height: 1.35,
+              ],
             ),
-          ),
-          const SizedBox(height: 12),
-          ...children,
-        ],
+            const SizedBox(height: 4),
+            Text(
+              subtitle,
+              style: const TextStyle(
+                color: AppTheme.textMuted,
+                fontSize: 12,
+                height: 1.35,
+              ),
+            ),
+            const SizedBox(height: 12),
+            ...children,
+          ],
+        ),
       ),
     );
   }

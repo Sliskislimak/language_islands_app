@@ -84,9 +84,8 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
   }) {
     final repo = ref.read(languageSettingsRepositoryProvider);
     final defaultTransLang = repo.currentDefaultTranslationLanguage;
-    final defaultTargetLang = repo.currentDefaultTargetLanguage;
 
-    final initialTargetLang = collection.targetLanguage ?? defaultTargetLang;
+    final initialTargetLang = collection.effectiveTargetLanguage;
     final initialTransLang = collection.translationLanguage ?? defaultTransLang;
 
     var effectiveCollection = collection;
