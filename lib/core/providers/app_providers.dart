@@ -12,6 +12,7 @@ import 'package:language_islands_app/data/repositories/accent_idol_repository.da
 import 'package:language_islands_app/data/repositories/ai_report_repository.dart';
 import 'package:language_islands_app/data/repositories/app_settings_repository.dart';
 import 'package:language_islands_app/data/repositories/collection_repository.dart';
+import 'package:language_islands_app/data/repositories/daily_plan_override_repository.dart';
 import 'package:language_islands_app/data/repositories/fsrs_state_repository.dart';
 import 'package:language_islands_app/data/repositories/kanji_repository.dart';
 import 'package:language_islands_app/data/repositories/language_settings_repository.dart';
@@ -140,4 +141,9 @@ final roadmapStateRepositoryProvider = Provider<RoadmapStateRepository>((ref) {
 
 final dailyPlanEngineProvider = Provider<DailyPlanEngine>((ref) {
   return DailyPlanEngine();
+});
+
+final dailyPlanOverrideRepositoryProvider =
+    Provider<DailyPlanOverrideRepository>((ref) {
+  return DailyPlanOverrideRepository();
 });

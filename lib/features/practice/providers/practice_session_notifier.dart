@@ -71,6 +71,7 @@ final practiceSessionProvider =
 class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
   int _loopToken = 0;
   bool _isLoopRunning = false;
+  int _hvptRotationCounter = 0;
   String? _manualSkipToSentenceId;
   int? _manualSkipToQueueIndex;
   late AudioPlaybackService _playback;
@@ -2033,6 +2034,30 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
         AppLanguage.fromCode(current.targetLanguage) ??
         AppLanguage.fromCode('ja') ??
         AppLanguage.defaultLanguage;
+
+    // HVPT (rotacja głosów w trybie percepcji / Shadowing):
+    // - Wyłącznie dla Shadowingu (nigdy dla isNativeAudio, custom voice ani w Accent Lab).
+    // - Nigdy nie nadpisuje Sentence.targetAudioPath w collections/*.json.
+    // - Bezpieczny fallback do głosu głównego (offline / bezpiecznik kosztów BYOK).
+    if (current.mode == PracticeMode.shadowing &&
+        !sentence.isNativeAudio &&
+        !sentence.hasCustomTargetAudio) {
+      final hvptConfig = settings.hvptConfigFor(lang.code);
+      if (hvptConfig.isEffectivelyEnabled) {
+        final hvptProfile =
+            hvptConfig.selectProfileForTurn(_hvptRotationCounter++);
+        final hvptPath = await tts.ensureHvptTargetAudio(
+          sentence: sentence,
+          targetLanguageCode: lang.code,
+          hvptProfile: hvptProfile,
+          apiKeys: keys,
+        );
+        if (hvptPath != null) {
+          return hvptPath;
+        }
+      }
+    }
+
     final profile = settings.targetVoiceProfileFor(lang.code);
 
     final path = await tts.ensureTargetAudio(

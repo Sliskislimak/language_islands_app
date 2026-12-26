@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:language_islands_app/core/models/accent_idol.dart';
 import 'package:language_islands_app/core/models/ai_coach_models.dart';
+import 'package:language_islands_app/core/models/daily_plan_models.dart';
+import 'package:language_islands_app/core/models/daily_plan_override.dart';
+import 'package:language_islands_app/core/models/fsrs_card_record.dart';
 import 'package:language_islands_app/core/models/sentence_collection.dart';
 import 'package:language_islands_app/core/models/session_telemetry.dart';
 import 'package:language_islands_app/core/providers/app_providers.dart';
@@ -12,6 +15,7 @@ import 'package:language_islands_app/core/services/daily_plan/daily_plan_launche
 import 'package:language_islands_app/features/accent_lab/providers/accent_idols_controller.dart';
 import 'package:language_islands_app/features/collections/providers/collections_controller.dart';
 import 'package:language_islands_app/features/collections/providers/language_settings_controller.dart';
+import 'package:language_islands_app/features/daily_plan/providers/daily_plan_controller.dart';
 import 'package:language_islands_app/features/settings/providers/app_settings_controller.dart';
 
 export 'package:language_islands_app/core/services/daily_plan/daily_plan_launcher.dart'
@@ -40,6 +44,8 @@ class AiCoachState {
     this.isRequestingOracle = false,
     this.errorMessage,
     this.infoMessage,
+    this.activeOverride,
+    this.tomorrowNote = '',
   });
 
   final List<AiCoachReport> reports;
@@ -49,6 +55,8 @@ class AiCoachState {
   final bool isRequestingOracle;
   final String? errorMessage;
   final String? infoMessage;
+  final DailyPlanOverride? activeOverride;
+  final String tomorrowNote;
 
   AiCoachReport? get latestReportWithPlan {
     for (final report in reports) {
@@ -67,6 +75,9 @@ class AiCoachState {
     bool clearError = false,
     String? infoMessage,
     bool clearInfo = false,
+    DailyPlanOverride? activeOverride,
+    bool clearActiveOverride = false,
+    String? tomorrowNote,
   }) {
     return AiCoachState(
       reports: reports ?? this.reports,
@@ -76,6 +87,10 @@ class AiCoachState {
       isRequestingOracle: isRequestingOracle ?? this.isRequestingOracle,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       infoMessage: clearInfo ? null : (infoMessage ?? this.infoMessage),
+      activeOverride: clearActiveOverride
+          ? null
+          : (activeOverride ?? this.activeOverride),
+      tomorrowNote: tomorrowNote ?? this.tomorrowNote,
     );
   }
 }
@@ -91,6 +106,10 @@ class AiCoachController extends Notifier<AiCoachState> {
     ref.watch(defaultTargetLanguageProvider);
     unawaited(refresh());
     return const AiCoachState(isLoading: true);
+  }
+
+  void setTomorrowNote(String note) {
+    state = state.copyWith(tomorrowNote: note);
   }
 
   String _activeLanguage() {
@@ -158,10 +177,20 @@ class AiCoachController extends Notifier<AiCoachState> {
       final logs = allLogs
           .where((l) => _matchesLogLanguage(l, activeLang, collectionLangById))
           .toList();
+
+      DailyPlanOverride? activeOverride;
+      try {
+        activeOverride = await ref
+            .read(dailyPlanOverrideRepositoryProvider)
+            .getOverrideForLanguage(languageCode: activeLang);
+      } catch (_) {}
+
       state = state.copyWith(
         reports: reports,
         recentLogs: logs,
         metrics: _computeMetrics(logs),
+        activeOverride: activeOverride,
+        clearActiveOverride: activeOverride == null,
         isLoading: false,
         clearError: true,
       );
@@ -192,7 +221,9 @@ class AiCoachController extends Notifier<AiCoachState> {
     );
   }
 
-  Future<Map<String, dynamic>> _buildContextPayload() async {
+  Future<Map<String, dynamic>> _buildContextPayload({
+    String? tomorrowNote,
+  }) async {
     final logs =
         await ref.read(sessionLogRepositoryProvider).recentLogs(days: 14);
     final collections =
@@ -214,19 +245,49 @@ class AiCoachController extends Notifier<AiCoachState> {
         .where((e) => e.languageCode.trim().toLowerCase() == activeLang)
         .firstOrNull;
 
+    List<FsrsCardRecord> fsrsRecords = const [];
+    try {
+      fsrsRecords = await ref
+          .read(fsrsStateRepositoryProvider)
+          .recordsForLanguage(activeLang);
+    } catch (_) {}
+
+    List<PlanFeedbackEvent> feedbackEvents = const [];
+    try {
+      feedbackEvents = await ref
+          .read(planFeedbackRepositoryProvider)
+          .eventsForLanguage(activeLang);
+    } catch (_) {}
+
+    LanguageRoadmapState? roadmapState;
+    try {
+      roadmapState = await ref
+          .read(roadmapStateRepositoryProvider)
+          .loadForLanguage(activeLang);
+    } catch (_) {}
+
+    final effectiveNote =
+        (tomorrowNote ?? state.tomorrowNote).trim();
+
     return AiCoachContextBuilder.buildContext(
       logs: logs,
       collections: collections,
       activeIdol: activeIdol,
       activeLanguageCode: activeLang,
+      fsrsRecords: fsrsRecords,
+      fsrsReviewService: ref.read(fsrsReviewServiceProvider),
+      planFeedbackEvents: feedbackEvents,
+      roadmapState: roadmapState,
+      tomorrowNote: effectiveNote.isEmpty ? null : effectiveNote,
     );
   }
 
   /// Buduje gotowy prompt + zanonimizowany JSON do skopiowania do schowka.
   Future<String> buildClipboardPromptText({
     String action = 'next_session_plan',
+    String? tomorrowNote,
   }) async {
-    final ctx = await _buildContextPayload();
+    final ctx = await _buildContextPayload(tomorrowNote: tomorrowNote);
     return AiCoachContextBuilder.buildClipboardPrompt(
       contextJson: ctx,
       action: action,
@@ -234,7 +295,10 @@ class AiCoachController extends Notifier<AiCoachState> {
   }
 
   /// Wysyła zapytanie analityczne do Oracle Cloud (`POST /api/coach/analyze`).
-  Future<void> requestOracleReport({required String action}) async {
+  Future<void> requestOracleReport({
+    required String action,
+    String? tomorrowNote,
+  }) async {
     if (state.isRequestingOracle) return;
     state = state.copyWith(
       isRequestingOracle: true,
@@ -248,7 +312,9 @@ class AiCoachController extends Notifier<AiCoachState> {
           await ref.read(localApiKeysProvider.future);
 
       final activeLang = _activeLanguage();
-      final contextPayload = await _buildContextPayload();
+      final contextPayload = await _buildContextPayload(
+        tomorrowNote: tomorrowNote,
+      );
       final report =
           (await ref.read(aiCoachServiceProvider).requestOracleAnalysis(
                     baseUrl: settings?.oracleServerUrl ?? '',
@@ -277,22 +343,52 @@ class AiCoachController extends Notifier<AiCoachState> {
     }
   }
 
-  /// Parsuje i zapisuje ręcznie wklejony plan JSON jako raport `manual_import`.
+  /// Parsuje i zapisuje ręcznie wklejony plan JSON jako raport `manual_import`,
+  /// a jeśli odpowiedź zawiera poprawne `dailyPlanOverride`, zapisuje także
+  /// jednorazowe nadpisanie planu na jutro.
   Future<AiCoachReport> importManualPlanJson(String rawInput) async {
     final activeLang = _activeLanguage();
-    final plan = ref.read(aiCoachServiceProvider).parseImportedPlanJson(rawInput);
+    final collections =
+        ref.read(collectionsControllerProvider).valueOrNull ??
+            await ref.read(collectionRepositoryProvider).loadAll();
+
+    final parsedOverride = AiCoachContextBuilder.parseValidatedDailyPlanOverride(
+      rawInput: rawInput,
+      activeLanguage: activeLang,
+      collections: collections,
+    );
+
+    NextSessionPlan? plan;
+    try {
+      plan = ref.read(aiCoachServiceProvider).parseImportedPlanJson(rawInput);
+    } catch (_) {
+      if (parsedOverride == null) rethrow;
+    }
+
+    if (parsedOverride != null) {
+      await ref
+          .read(dailyPlanOverrideRepositoryProvider)
+          .saveOverride(parsedOverride);
+      ref.invalidate(dailyPlanProvider);
+    }
+
     final report = AiCoachReport(
       id: 'rep_${DateTime.now().microsecondsSinceEpoch}',
       createdAt: DateTime.now().toUtc(),
       reportType: 'manual_import',
       source: 'manual_clipboard',
-      summaryMarkdown: plan.coachRationale.isNotEmpty
+      summaryMarkdown: plan != null && plan.coachRationale.isNotEmpty
           ? plan.coachRationale
-          : 'Zaimportowany plan sesji (${plan.focusSentenceIds.length} zdań).',
+          : (parsedOverride != null
+              ? 'Zapisano nadpisanie planu na ${parsedOverride.targetDateKey}: ${parsedOverride.recommendation.title}.'
+              : 'Zaimportowany plan sesji (${plan?.focusSentenceIds.length ?? 0} zdań).'),
       keyFindings: [
-        if (plan.focusSentenceIds.isNotEmpty)
+        if (plan != null && plan.focusSentenceIds.isNotEmpty)
           'Wybrane zdania: ${plan.focusSentenceIds.length}',
-        'Tempo: ${plan.recommendedSpeed.toStringAsFixed(1)}x · Reps: ${plan.recommendedReps}',
+        if (plan != null)
+          'Tempo: ${plan.recommendedSpeed.toStringAsFixed(1)}x · Reps: ${plan.recommendedReps}',
+        if (parsedOverride != null)
+          'Nadpisanie planu na: ${parsedOverride.targetDateKey}',
       ],
       nextSessionPlan: plan,
       regressionsAnalyzed: state.metrics.masteryLossesCount,
@@ -304,9 +400,26 @@ class AiCoachController extends Notifier<AiCoachState> {
     await refresh();
     state = state.copyWith(
       clearError: true,
-      infoMessage: 'Zaimportowano plan sesji JSON.',
+      infoMessage: parsedOverride != null
+          ? 'Zaimportowano plan oraz zapisano nadpisanie na ${parsedOverride.targetDateKey}.'
+          : 'Zaimportowano plan sesji JSON.',
     );
     return report;
+  }
+
+  /// Usuwa aktywne nadpisanie planu na jutro/dziś dla bieżącego języka.
+  Future<void> clearActiveOverride() async {
+    final activeLang = _activeLanguage();
+    try {
+      await ref
+          .read(dailyPlanOverrideRepositoryProvider)
+          .clearOverride(activeLang);
+      ref.invalidate(dailyPlanProvider);
+    } catch (_) {}
+    state = state.copyWith(
+      clearActiveOverride: true,
+      infoMessage: 'Usunięto nadpisanie planu dla ${activeLang.toUpperCase()}.',
+    );
   }
 
   Future<void> deleteReport(String id) async {

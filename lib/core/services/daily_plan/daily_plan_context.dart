@@ -1,5 +1,6 @@
 import 'package:language_islands_app/core/config/learning_engine_config.dart';
 import 'package:language_islands_app/core/models/daily_plan_models.dart';
+import 'package:language_islands_app/core/models/daily_plan_override.dart';
 import 'package:language_islands_app/core/models/daily_schedule_slot.dart';
 import 'package:language_islands_app/core/models/fsrs_card_record.dart';
 import 'package:language_islands_app/core/models/sentence.dart';
@@ -37,6 +38,7 @@ class DailyPlanContext {
     this.migratedAtUtc,
     this.userMetrics,
     this.roadmapState,
+    this.activeOverrideForToday,
     this.config = const LearningEngineConfig(),
     FsrsReviewService? fsrsReviewService,
   })  : activeLanguage = _normLang(activeLanguage),
@@ -76,6 +78,7 @@ class DailyPlanContext {
   final DateTime? migratedAtUtc;
   final UserMetrics? userMetrics;
   final LanguageRoadmapState? roadmapState;
+  final DailyPlanOverride? activeOverrideForToday;
   final LearningEngineConfig config;
   final FsrsReviewService fsrsReviewService;
 

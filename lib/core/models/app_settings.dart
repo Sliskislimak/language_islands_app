@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:language_islands_app/core/models/hvpt_voice_config.dart';
 import 'package:language_islands_app/core/models/tts_voice_profile.dart';
 
 class AppSettings {
@@ -12,6 +13,7 @@ class AppSettings {
     this.oracleServerUrl = '',
     this.targetVoiceProfilesByLanguage = const {},
     this.translationVoiceProfile = TtsVoiceProfile.defaultTranslation,
+    this.hvptConfigByLanguage = const {},
   });
 
   final bool enableAccentLab;
@@ -22,6 +24,7 @@ class AppSettings {
   final String oracleServerUrl;
   final Map<String, TtsVoiceProfile> targetVoiceProfilesByLanguage;
   final TtsVoiceProfile translationVoiceProfile;
+  final Map<String, HvptVoiceConfig> hvptConfigByLanguage;
 
   TtsVoiceProfile targetVoiceProfileFor(String languageCode) {
     final normalized = languageCode.trim().toLowerCase();
@@ -29,6 +32,16 @@ class AppSettings {
     if (configured != null) return configured;
     return TtsVoiceProfile.defaultForLanguage(
       normalized.isEmpty ? 'ja' : normalized,
+    );
+  }
+
+  HvptVoiceConfig hvptConfigFor(String languageCode) {
+    final normalized = languageCode.trim().toLowerCase();
+    final configured = hvptConfigByLanguage[normalized];
+    if (configured != null) return configured;
+    return HvptVoiceConfig.defaultForLanguage(
+      normalized.isEmpty ? 'ja' : normalized,
+      enabled: false,
     );
   }
 
@@ -41,6 +54,7 @@ class AppSettings {
     String? oracleServerUrl,
     Map<String, TtsVoiceProfile>? targetVoiceProfilesByLanguage,
     TtsVoiceProfile? translationVoiceProfile,
+    Map<String, HvptVoiceConfig>? hvptConfigByLanguage,
   }) {
     return AppSettings(
       enableAccentLab: enableAccentLab ?? this.enableAccentLab,
@@ -54,6 +68,7 @@ class AppSettings {
           targetVoiceProfilesByLanguage ?? this.targetVoiceProfilesByLanguage,
       translationVoiceProfile:
           translationVoiceProfile ?? this.translationVoiceProfile,
+      hvptConfigByLanguage: hvptConfigByLanguage ?? this.hvptConfigByLanguage,
     );
   }
 
@@ -69,6 +84,16 @@ class AppSettings {
     return copyWith(targetVoiceProfilesByLanguage: updated);
   }
 
+  AppSettings withHvptConfig(
+    String languageCode,
+    HvptVoiceConfig config,
+  ) {
+    final normalized = languageCode.trim().toLowerCase();
+    final updated = Map<String, HvptVoiceConfig>.from(hvptConfigByLanguage);
+    updated[normalized] = config;
+    return copyWith(hvptConfigByLanguage: updated);
+  }
+
   Map<String, dynamic> toMap() {
     return {
       'enableAccentLab': enableAccentLab,
@@ -82,6 +107,10 @@ class AppSettings {
           entry.key: entry.value.toMap(),
       },
       'translationVoiceProfile': translationVoiceProfile.toMap(),
+      'hvptConfigByLanguage': {
+        for (final entry in hvptConfigByLanguage.entries)
+          entry.key: entry.value.toMap(),
+      },
     };
   }
 
@@ -96,6 +125,21 @@ class AppSettings {
         } else if (value is Map) {
           profiles[key.trim().toLowerCase()] =
               TtsVoiceProfile.fromMap(Map<String, dynamic>.from(value));
+        }
+      });
+    }
+
+    final hvptConfigs = <String, HvptVoiceConfig>{};
+    final rawHvpt = map['hvptConfigByLanguage'];
+    if (rawHvpt is Map) {
+      rawHvpt.forEach((key, value) {
+        if (key is! String || key.trim().isEmpty) return;
+        if (value is Map<String, dynamic>) {
+          hvptConfigs[key.trim().toLowerCase()] =
+              HvptVoiceConfig.fromMap(value);
+        } else if (value is Map) {
+          hvptConfigs[key.trim().toLowerCase()] =
+              HvptVoiceConfig.fromMap(Map<String, dynamic>.from(value));
         }
       });
     }
@@ -129,6 +173,7 @@ class AppSettings {
       oracleServerUrl: (map['oracleServerUrl'] as String? ?? '').trim(),
       targetVoiceProfilesByLanguage: profiles,
       translationVoiceProfile: translationProfile,
+      hvptConfigByLanguage: hvptConfigs,
     );
   }
 

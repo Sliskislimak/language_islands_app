@@ -52,6 +52,23 @@ class AppLanguage {
       voiceName: 'en-US-JennyNeural',
       locale: 'en-US',
       voiceDisplayName: 'Jenny',
+      alternativeVoices: [
+        EdgeVoiceOption(
+          voiceName: 'en-US-GuyNeural',
+          displayName: 'Guy',
+          genderLabel: 'męski',
+        ),
+        EdgeVoiceOption(
+          voiceName: 'en-GB-SoniaNeural',
+          displayName: 'Sonia (UK)',
+          genderLabel: 'kobiecy',
+        ),
+        EdgeVoiceOption(
+          voiceName: 'en-GB-RyanNeural',
+          displayName: 'Ryan (UK)',
+          genderLabel: 'męski',
+        ),
+      ],
     ),
     AppLanguage(
       code: 'pl',
@@ -83,6 +100,16 @@ class AppLanguage {
           displayName: 'Keita',
           genderLabel: 'męski',
         ),
+        EdgeVoiceOption(
+          voiceName: 'ja-JP-AoiNeural',
+          displayName: 'Aoi',
+          genderLabel: 'kobiecy',
+        ),
+        EdgeVoiceOption(
+          voiceName: 'ja-JP-DaichiNeural',
+          displayName: 'Daichi',
+          genderLabel: 'męski',
+        ),
       ],
     ),
     AppLanguage(
@@ -93,6 +120,18 @@ class AppLanguage {
       voiceName: 'de-DE-KillianNeural',
       locale: 'de-DE',
       voiceDisplayName: 'Killian',
+      alternativeVoices: [
+        EdgeVoiceOption(
+          voiceName: 'de-DE-KatjaNeural',
+          displayName: 'Katja',
+          genderLabel: 'kobiecy',
+        ),
+        EdgeVoiceOption(
+          voiceName: 'de-DE-ConradNeural',
+          displayName: 'Conrad',
+          genderLabel: 'męski',
+        ),
+      ],
     ),
     AppLanguage(
       code: 'es',
@@ -102,6 +141,18 @@ class AppLanguage {
       voiceName: 'es-ES-AlvaroNeural',
       locale: 'es-ES',
       voiceDisplayName: 'Alvaro',
+      alternativeVoices: [
+        EdgeVoiceOption(
+          voiceName: 'es-ES-ElviraNeural',
+          displayName: 'Elvira',
+          genderLabel: 'kobiecy',
+        ),
+        EdgeVoiceOption(
+          voiceName: 'es-MX-DaliaNeural',
+          displayName: 'Dalia (MX)',
+          genderLabel: 'kobiecy',
+        ),
+      ],
     ),
     AppLanguage(
       code: 'fr',
@@ -111,6 +162,18 @@ class AppLanguage {
       voiceName: 'fr-FR-DeniseNeural',
       locale: 'fr-FR',
       voiceDisplayName: 'Denise',
+      alternativeVoices: [
+        EdgeVoiceOption(
+          voiceName: 'fr-FR-HenriNeural',
+          displayName: 'Henri',
+          genderLabel: 'męski',
+        ),
+        EdgeVoiceOption(
+          voiceName: 'fr-FR-EloiseNeural',
+          displayName: 'Eloise',
+          genderLabel: 'kobiecy',
+        ),
+      ],
     ),
     AppLanguage(
       code: 'it',
@@ -120,6 +183,18 @@ class AppLanguage {
       voiceName: 'it-IT-DiegoNeural',
       locale: 'it-IT',
       voiceDisplayName: 'Diego',
+      alternativeVoices: [
+        EdgeVoiceOption(
+          voiceName: 'it-IT-ElsaNeural',
+          displayName: 'Elsa',
+          genderLabel: 'kobiecy',
+        ),
+        EdgeVoiceOption(
+          voiceName: 'it-IT-IsabellaNeural',
+          displayName: 'Isabella',
+          genderLabel: 'kobiecy',
+        ),
+      ],
     ),
     AppLanguage(
       code: 'uk',
@@ -129,6 +204,13 @@ class AppLanguage {
       voiceName: 'uk-UA-PolinaNeural',
       locale: 'uk-UA',
       voiceDisplayName: 'Polina',
+      alternativeVoices: [
+        EdgeVoiceOption(
+          voiceName: 'uk-UA-OstapNeural',
+          displayName: 'Ostap',
+          genderLabel: 'męski',
+        ),
+      ],
     ),
     AppLanguage(
       code: 'ru',
@@ -144,6 +226,11 @@ class AppLanguage {
           displayName: 'Dmitry',
           genderLabel: 'męski',
         ),
+        EdgeVoiceOption(
+          voiceName: 'ru-RU-DariyaNeural',
+          displayName: 'Dariya',
+          genderLabel: 'kobiecy',
+        ),
       ],
     ),
     AppLanguage(
@@ -154,6 +241,18 @@ class AppLanguage {
       voiceName: 'zh-CN-XiaoxiaoNeural',
       locale: 'zh-CN',
       voiceDisplayName: 'Xiaoxiao',
+      alternativeVoices: [
+        EdgeVoiceOption(
+          voiceName: 'zh-CN-YunxiNeural',
+          displayName: 'Yunxi',
+          genderLabel: 'męski',
+        ),
+        EdgeVoiceOption(
+          voiceName: 'zh-CN-YunyangNeural',
+          displayName: 'Yunyang',
+          genderLabel: 'męski',
+        ),
+      ],
     ),
     AppLanguage(
       code: 'ko',
@@ -163,6 +262,18 @@ class AppLanguage {
       voiceName: 'ko-KR-SunHiNeural',
       locale: 'ko-KR',
       voiceDisplayName: 'SunHi',
+      alternativeVoices: [
+        EdgeVoiceOption(
+          voiceName: 'ko-KR-InJoonNeural',
+          displayName: 'InJoon',
+          genderLabel: 'męski',
+        ),
+        EdgeVoiceOption(
+          voiceName: 'ko-KR-HyunsuNeural',
+          displayName: 'Hyunsu',
+          genderLabel: 'męski',
+        ),
+      ],
     ),
   ];
 

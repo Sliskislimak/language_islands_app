@@ -49,28 +49,46 @@ class DailyPlanEngine {
     final advisory = _jawFatigueAdvisory.evaluate(ctx);
     final activeSlot = ctx.activeSchedule.slot;
 
-    DailyRecommendation? primary;
-    if (overrideRecommendation != null) {
-      primary = advisory != null && overrideRecommendation.advisoryNote == null
-          ? overrideRecommendation.copyWith(advisoryNote: advisory)
-          : overrideRecommendation;
-    } else {
-      for (final rule in _rules) {
-        final candidate = rule.evaluate(ctx);
-        if (candidate != null) {
-          primary = advisory != null && candidate.advisoryNote == null
-              ? candidate.copyWith(advisoryNote: advisory)
-              : candidate;
-          break;
-        }
+    DailyRecommendation? deterministicPrimary;
+    for (final rule in _rules) {
+      final candidate = rule.evaluate(ctx);
+      if (candidate != null) {
+        deterministicPrimary = advisory != null && candidate.advisoryNote == null
+            ? candidate.copyWith(advisoryNote: advisory)
+            : candidate;
+        break;
       }
     }
+    deterministicPrimary ??= _buildFallbackShadowing(ctx, advisory: advisory);
 
-    primary ??= _buildFallbackShadowing(ctx, advisory: advisory);
-    final alternative = _buildAlternative(ctx, primary, advisory: advisory);
+    final ctxOverride = ctx.activeOverrideForToday;
+    final effectiveOverride = overrideRecommendation ??
+        (ctxOverride != null && ctxOverride.isActiveForLocalDate(ctx.nowLocal)
+            ? ctxOverride.recommendation.copyWith(
+                dataBasis:
+                    'korekta planu na dziś (AI / notatka użytkownika)',
+              )
+            : null);
+
+    if (effectiveOverride != null) {
+      final primaryWithAdvisory =
+          advisory != null && effectiveOverride.advisoryNote == null
+              ? effectiveOverride.copyWith(advisoryNote: advisory)
+              : effectiveOverride;
+      return DailyPlanResult(
+        primary: primaryWithAdvisory,
+        alternative: deterministicPrimary,
+        activeSlotId: activeSlot.id,
+        slotWindowLabel: '${activeSlot.title} (${activeSlot.timeWindow})',
+        jawFatigueAdvisory: advisory,
+      );
+    }
+
+    final alternative =
+        _buildAlternative(ctx, deterministicPrimary, advisory: advisory);
 
     return DailyPlanResult(
-      primary: primary,
+      primary: deterministicPrimary,
       alternative: alternative,
       activeSlotId: activeSlot.id,
       slotWindowLabel: '${activeSlot.title} (${activeSlot.timeWindow})',

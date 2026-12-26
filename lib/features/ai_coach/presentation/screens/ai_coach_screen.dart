@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:language_islands_app/core/models/ai_coach_models.dart';
 import 'package:language_islands_app/core/models/app_language.dart';
+import 'package:language_islands_app/core/models/daily_plan_override.dart';
 import 'package:language_islands_app/core/models/practice_mode.dart';
 import 'package:language_islands_app/core/providers/app_providers.dart';
 import 'package:language_islands_app/core/services/ai_coach/ai_coach_service.dart';
@@ -108,6 +109,15 @@ class AiCoachScreen extends ConsumerWidget {
                     const SizedBox(height: 12),
                   ],
 
+                  // 2b. Podgląd aktywnego nadpisania planu (daily_plan_override.json)
+                  if (coachState.activeOverride != null) ...[
+                    _buildActiveOverrideCard(
+                      ref: ref,
+                      override: coachState.activeOverride!,
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+
                   // 3. Sekcja akcji (Oracle + Tryb darmowy / schowek)
                   _buildActionsCard(
                     context: context,
@@ -204,6 +214,81 @@ class AiCoachScreen extends ConsumerWidget {
     );
   }
 
+  Widget _buildActiveOverrideCard({
+    required WidgetRef ref,
+    required DailyPlanOverride override,
+  }) {
+    final notifier = ref.read(aiCoachControllerProvider.notifier);
+    return Container(
+      key: const ValueKey('ai_coach_active_override_card'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: AppTheme.yellowPrompt.withValues(alpha: 0.45),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.event_note_outlined,
+                color: AppTheme.yellowPrompt,
+                size: 16,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Korekta planu na ${override.targetDateKey}: ${override.recommendation.title}',
+                  style: const TextStyle(
+                    color: AppTheme.textLight,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              TextButton(
+                key: const ValueKey('ai_coach_clear_override_button'),
+                style: TextButton.styleFrom(
+                  foregroundColor: AppTheme.textMuted,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () => unawaited(notifier.clearActiveOverride()),
+                child: const Text(
+                  'Usuń nadpisanie',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ),
+            ],
+          ),
+          if (override.note != null && override.note!.trim().isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Notatka: ${override.note!.trim()}',
+              style: const TextStyle(
+                color: AppTheme.textMuted,
+                fontSize: 12,
+              ),
+            ),
+          ],
+          const SizedBox(height: 4),
+          Text(
+            override.recommendation.rationale,
+            style: const TextStyle(
+              color: AppTheme.textMuted,
+              fontSize: 12,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildActionsCard({
     required BuildContext context,
     required WidgetRef ref,
@@ -249,6 +334,42 @@ class AiCoachScreen extends ConsumerWidget {
                 ),
               ],
             ],
+          ),
+          const SizedBox(height: 10),
+          TextFormField(
+            key: const ValueKey('ai_coach_tomorrow_note_field'),
+            initialValue: coachState.tomorrowNote,
+            onChanged: notifier.setTomorrowNote,
+            maxLines: 2,
+            minLines: 1,
+            style: const TextStyle(color: AppTheme.textLight, fontSize: 13),
+            decoration: InputDecoration(
+              labelText: 'Notatka na jutro (opcjonalnie)',
+              labelStyle: const TextStyle(
+                color: AppTheme.textMuted,
+                fontSize: 12,
+              ),
+              hintText: 'np. Jutro 3h pociągu, mało czasu wieczorem',
+              hintStyle: TextStyle(
+                color: AppTheme.textMuted.withValues(alpha: 0.6),
+                fontSize: 12,
+              ),
+              isDense: true,
+              filled: true,
+              fillColor: AppTheme.bgDark,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: const BorderSide(color: AppTheme.surfaceBorder),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: const BorderSide(color: AppTheme.surfaceBorder),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: const BorderSide(color: AppTheme.sakuraPrimary),
+              ),
+            ),
           ),
           const SizedBox(height: 10),
           if (oracleConfigured) ...[

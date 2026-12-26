@@ -238,6 +238,88 @@ class AzureTtsService {
     return newCachePath;
   }
 
+  /// Sprawdza wyłącznie lokalny katalog `audio_cache/`, czy wariant docelowy
+  /// dla podanego [profile] (`providerType` + `voiceId`) został już wcześniej
+  /// zbuforowany. Nie wykonuje żadnych zapytań sieciowych.
+  Future<String?> resolveCachedTargetAudioIfExists(
+    Sentence sentence,
+    TtsVoiceProfile profile,
+  ) async {
+    if (profile.providerType == TtsProviderType.disabled) return null;
+    final docsPath = await _getDocsPath();
+    final cachePath = _providerCacheFilePath(
+      docsPath: docsPath,
+      role: 'target',
+      profile: profile,
+      sentenceId: sentence.id,
+    );
+    if (await File(cachePath).exists()) {
+      return cachePath;
+    }
+    if (profile.providerType == TtsProviderType.edgeFree) {
+      final legacyPath = _legacyTargetCacheFilePath(
+        docsPath: docsPath,
+        sentenceId: sentence.id,
+        voiceName: profile.voiceId,
+      );
+      if (await File(legacyPath).exists()) {
+        return legacyPath;
+      }
+    }
+    return null;
+  }
+
+  /// Rozwiązuje plik audio dla rotacji HVPT bez modyfikowania `Sentence.targetAudioPath`:
+  /// - Nigdy nie uruchamia się dla `sentence.isNativeAudio == true`.
+  /// - Najpierw szuka pliku w lokalnym `audio_cache/` (`resolveCachedTargetAudioIfExists`).
+  /// - Dla płatnych providerów BYOK (Azure/ElevenLabs/OpenAI) działa bezpiecznik kosztów:
+  ///   bez jawnego prefetchu nie wywołuje sieci i zwraca `null` (caller robi fallback do głosu głównego).
+  /// - Dla darmowego `edgeFree` próbuje pobrać wariant do `audio_cache/`, a w trybie offline
+  ///   zwraca `null` (bezpieczny fallback do głosu głównego).
+  Future<String?> ensureHvptTargetAudio({
+    required Sentence sentence,
+    required String targetLanguageCode,
+    required TtsVoiceProfile hvptProfile,
+    LocalApiKeys apiKeys = const LocalApiKeys(),
+  }) async {
+    if (sentence.isNativeAudio ||
+        sentence.hasCustomTargetAudio ||
+        hvptProfile.providerType == TtsProviderType.disabled) {
+      return null;
+    }
+
+    final cached = await resolveCachedTargetAudioIfExists(sentence, hvptProfile);
+    if (cached != null) return cached;
+
+    // Bezpiecznik kosztów: dla płatnych API (BYOK) nie generuj wariantów HVPT w locie.
+    if (hvptProfile.providerType != TtsProviderType.edgeFree) {
+      return null;
+    }
+
+    try {
+      final docsPath = await _getDocsPath();
+      final cachePath = _providerCacheFilePath(
+        docsPath: docsPath,
+        role: 'target',
+        profile: hvptProfile,
+        sentenceId: sentence.id,
+      );
+      final bytes = await _synthesizeWithProfile(
+        text: sentence.targetText,
+        languageCode: targetLanguageCode,
+        profile: hvptProfile,
+        keys: apiKeys,
+      );
+      final file = File(cachePath);
+      await file.parent.create(recursive: true);
+      await file.writeAsBytes(bytes, flush: true);
+      return cachePath;
+    } catch (_) {
+      // Offline lub chwilowy błąd TTS — bezpieczny fallback do głosu głównego.
+      return null;
+    }
+  }
+
   /// Ensures translation audio exists (either pre-recorded or synthesized on-demand).
   /// Returns null if unavailable or disabled so the player can gracefully fallback.
   Future<String?> ensureTranslationAudio(

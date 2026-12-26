@@ -1,11 +1,11 @@
 # Plan techniczny wdrożenia: Adaptacyjny Silnik Nauki (FSRS + ARTS + DailyPlanEngine + HVPT)
 
-Dokument opisuje architekturę 3-etapowego wdrożenia Adaptacyjnego Silnika Nauki na gałęzi **`feat/friend-shared-list-sync`** (`v2.3.0+10`).
+Dokument opisuje architekturę 3-etapowego wdrożenia Adaptacyjnego Silnika Nauki na gałęzi **`feat/learning-engine`** (`v2.3.0+10`).
 
 ### Status etapów
 - **Krok A — Cichy silnik pamięci i automatyzmu (FSRS-6 + ARTS + Delayed-JOL):** **ZREALIZOWANY** (szczegóły i macierz powiązań w `docs/learning_engine/03_step_a_memory_engine_report.md`).
 - **Krok B — `DailyPlanEngine`, rozciągalny plan 12 etapów (90 dni) i Karta „Na teraz”:** **ZREALIZOWANY** (szczegóły i macierz powiązań w `docs/learning_engine/04_step_b_daily_plan_report.md`).
-- **Krok C — HVPT (Rotacja głosów TTS) + AI Coach v2 (opcjonalna korekta jutra):** **ZAPLANOWANY**.
+- **Krok C — HVPT (Rotacja głosów TTS) + AI Coach v2 (opcjonalna korekta jutra):** **ZREALIZOWANY** (szczegóły i macierz powiązań w `docs/learning_engine/05_step_c_hvpt_and_coach_report.md`).
 
 ---
 
@@ -111,7 +111,7 @@ Rozstrzygnięcia przyjęte przed implementacją Kroku A:
 
 ---
 
-### KROK C — HVPT (Rotacja głosów TTS) + AI Coach v2 (opcjonalna korekta jutra) (ZAPLANOWANY)
+### KROK C — HVPT (Rotacja głosów TTS) + AI Coach v2 (opcjonalna korekta jutra) (ZREALIZOWANY)
 
 **Nowe pliki (`lib/`):**
 - `lib/core/models/hvpt_voice_config.dart`
@@ -120,14 +120,14 @@ Rozstrzygnięcia przyjęte przed implementacją Kroku A:
 
 **Modyfikowane pliki (`lib/`):**
 - `lib/core/models/app_language.dart` (2–4 głosy Edge Neural per język)
-- `lib/core/models/app_settings.dart` (`hvptConfigByLanguage`)
-- `lib/core/services/azure_tts_service.dart` (`resolveCachedTargetAudioIfExists`, rotacja bez nadpisywania `targetAudioPath` i z bezpiecznikiem kosztów)
+- `lib/core/models/app_settings.dart` i `lib/features/settings/providers/app_settings_controller.dart` (`hvptConfigByLanguage`)
+- `lib/core/services/azure_tts_service.dart` (`resolveCachedTargetAudioIfExists`, `ensureHvptTargetAudio`, rotacja bez nadpisywania `targetAudioPath` i z bezpiecznikiem kosztów BYOK)
 - `lib/features/practice/providers/practice_session_notifier.dart` (rotacja wyłącznie w trybie osłuchu/Shadowingu, nigdy dla `isNativeAudio` ani w `Accent Lab`)
-- `lib/core/services/ai_coach/ai_coach_context_builder.dart` i `lib/features/ai_coach/providers/ai_coach_controller.dart` (`fsrsSummary`, `planFeedbackSummary`, `roadmapProgress`, `tomorrowNote`, obsługa `dailyPlanOverride`)
-- `lib/features/ai_coach/presentation/screens/ai_coach_screen.dart`
-- `lib/features/settings/presentation/screens/settings_screen.dart`
+- `lib/core/services/ai_coach/ai_coach_context_builder.dart` i `lib/features/ai_coach/providers/ai_coach_controller.dart` (`fsrsSummary`, `planFeedbackSummary`, `roadmapProgress`, `tomorrowNote`, obsługa i walidacja `dailyPlanOverride`)
+- `lib/features/ai_coach/presentation/screens/ai_coach_screen.dart` (pole notatki na jutro + baner aktywnego nadpisania z akcją `Usuń nadpisanie`)
+- `lib/features/settings/presentation/screens/settings_screen.dart` (sekcja „HVPT — Rotacja głosów (Percepcja)”)
 
-**Planowane testy (`test/`):**
+**Wdrożone testy (`test/`):**
 - `test/hvpt_voice_rotation_test.dart`
 - `test/ai_coach_v2_context_and_override_test.dart`
 
@@ -227,12 +227,13 @@ Rozstrzygnięcia przyjęte przed implementacją Kroku A:
 - [x] Naprawiony zapis ścieżek audio (`ownerCollectionIdFor`) w sesjach przekrojowych.
 - [x] `flutter analyze --no-fatal-infos` (0 błędów/ostrzeżeń) i `flutter test` (`204/204` testy przeszły).
 
-### DoD — Krok B (ZAPLANOWANY)
-- [ ] Nowe elementy UI (`NowRecommendationCard`, sekcja 12 etapów) chronione flagą `enableDailyPlan` (domyślnie `false`).
-- [ ] `DailyPlanEngine` z testami wszystkich reguł, 3-warstwowej degradacji, zakazu Active Recall rano, okna Mazzy (`6–18 h`), filtrowania `timestamp >= migratedAtUtc` oraz izolacji per język.
-- [ ] Karta „Na teraz” (`Uruchom / Zmień / Pomiń`) i logowanie w `logs/plan_feedback.json`.
-- [ ] `StudyPlansScreen` z 12 etapami, neutralnym ETA z 14 dni, checklistą pozasystemową i ręcznym przejściem N+1.
+### DoD — Krok B (ZREALIZOWANY)
+- [x] Nowe elementy UI (`NowRecommendationCard`, sekcja 12 etapów) chronione flagą `enableDailyPlan` (domyślnie `false`).
+- [x] `DailyPlanEngine` z testami wszystkich reguł, 3-warstwowej degradacji, zakazu Active Recall rano, okna Mazzy (`6–18 h`), filtrowania `timestamp >= migratedAtUtc` oraz izolacji per język.
+- [x] Karta „Na teraz” (`Uruchom / Zmień / Pomiń`) i logowanie w `logs/plan_feedback.json`.
+- [x] `StudyPlansScreen` z 12 etapami, neutralnym ETA z 14 dni, checklistą pozasystemową i ręcznym przejściem N+1.
 
-### DoD — Krok C (ZAPLANOWANY)
-- [ ] Rotacja HVPT 2–4 głosów TTS dla trybu percepcji per język (bez nadpisywania `targetAudioPath` i oddzielnie od `Accent Lab` / `isNativeAudio`).
-- [ ] `AiCoachContextBuilder` z `fsrsSummary`, `planFeedbackSummary`, `roadmapProgress`, `tomorrowNote` oraz wygasającym `daily_plan_override.json`.
+### DoD — Krok C (ZREALIZOWANY)
+- [x] Rotacja HVPT 2–4 głosów TTS dla trybu percepcji per język (bez nadpisywania `targetAudioPath`, z bezpiecznikiem kosztów BYOK i oddzielnie od `Accent Lab` / `isNativeAudio`).
+- [x] `AiCoachContextBuilder` z `fsrsSummary`, `planFeedbackSummary`, `roadmapProgress`, `tomorrowNote` oraz walidowanym, automatycznie wygasającym `daily_plan_override.json`.
+- [x] `flutter analyze --no-fatal-infos` (0 błędów/ostrzeżeń) i `flutter test` (`231/231` testów przeszło), zero zmian w `ios/` i `pubspec.yaml`.

@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:language_islands_app/core/models/daily_plan_models.dart';
+import 'package:language_islands_app/core/models/daily_plan_override.dart';
 import 'package:language_islands_app/core/models/daily_schedule_slot.dart';
 import 'package:language_islands_app/core/models/fsrs_card_record.dart';
 import 'package:language_islands_app/core/models/sentence_collection.dart';
@@ -174,6 +175,17 @@ class DailyPlanController extends AsyncNotifier<DailyPlanViewState> {
 
     final nowLocal = DateTime.now();
     final nowUtc = nowLocal.toUtc();
+
+    DailyPlanOverride? activeOverride;
+    try {
+      activeOverride = await ref
+          .read(dailyPlanOverrideRepositoryProvider)
+          .getActiveOverrideForDate(
+            languageCode: activeLang,
+            nowLocal: nowLocal,
+          );
+    } catch (_) {}
+
     final config = ref.read(learningEngineConfigProvider);
     final fsrsService = ref.read(fsrsReviewServiceProvider);
     final engine = ref.read(dailyPlanEngineProvider);
@@ -189,6 +201,7 @@ class DailyPlanController extends AsyncNotifier<DailyPlanViewState> {
       fsrsRecords: fsrsSnapshot.cards.values.toList(),
       migratedAtUtc: fsrsSnapshot.migratedAtUtc,
       roadmapState: roadmap,
+      activeOverrideForToday: activeOverride,
       config: config,
       fsrsReviewService: fsrsService,
     );
@@ -199,6 +212,20 @@ class DailyPlanController extends AsyncNotifier<DailyPlanViewState> {
       showingAlternative: _showingAlternative,
       dismissedSlotKey: _dismissedSlotKey,
     );
+  }
+
+  /// Usuwa aktywne nadpisanie planu dla bieżącego języka i odświeża plan zero-tokenów.
+  Future<void> clearActiveOverride() async {
+    final rawLang = ref.read(defaultTargetLanguageProvider).valueOrNull ??
+        ref
+            .read(languageSettingsRepositoryProvider)
+            .currentDefaultTargetLanguage;
+    final activeLang = _normLang(rawLang);
+    try {
+      await ref.read(dailyPlanOverrideRepositoryProvider).clearOverride(activeLang);
+    } catch (_) {}
+    _showingAlternative = false;
+    ref.invalidateSelf();
   }
 
   /// Zapisuje akceptację i rozwiązuje `CoachLaunchTarget` pod Smart Session Launcher.

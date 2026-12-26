@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:language_islands_app/core/models/app_settings.dart';
+import 'package:language_islands_app/core/models/hvpt_voice_config.dart';
 import 'package:language_islands_app/core/models/local_api_keys.dart';
 import 'package:language_islands_app/core/models/tts_voice_profile.dart';
 import 'package:language_islands_app/core/providers/app_providers.dart';
@@ -58,6 +59,14 @@ class AppSettingsController extends AsyncNotifier<AppSettings> {
     await updateSettings(
       current.withTargetVoiceProfile(languageCode, profile),
     );
+  }
+
+  Future<void> setHvptConfig(
+    String languageCode,
+    HvptVoiceConfig config,
+  ) async {
+    final current = state.valueOrNull ?? await future;
+    await updateSettings(current.withHvptConfig(languageCode, config));
   }
 
   Future<void> setTranslationVoiceProfile(TtsVoiceProfile profile) async {

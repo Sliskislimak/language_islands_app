@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:language_islands_app/core/models/app_language.dart';
 import 'package:language_islands_app/core/models/app_settings.dart';
+import 'package:language_islands_app/core/models/hvpt_voice_config.dart';
 import 'package:language_islands_app/core/models/local_api_keys.dart';
 import 'package:language_islands_app/core/models/oracle_island_models.dart';
 import 'package:language_islands_app/core/models/sentence_collection.dart';
@@ -402,6 +403,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   collections,
                 ),
                 const SizedBox(height: 16),
+                _buildHvptSection(settings),
+                const SizedBox(height: 16),
                 _buildTranslationTtsSection(unlockedLanguages),
                 const SizedBox(height: 16),
                 _buildApiKeysSection(),
@@ -411,6 +414,94 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 _buildLearningEngineSection(settings),
               ],
             ),
+    );
+  }
+
+  Widget _buildHvptSection(AppSettings settings) {
+    final lang =
+        AppLanguage.fromCode(_selectedTargetLangCode) ?? AppLanguage.japanese;
+    final hvpt = settings.hvptConfigFor(lang.code);
+    final selectedVoiceIds = hvpt.voiceProfiles.map((p) => p.voiceId).toSet();
+
+    return _SettingsCard(
+      title: 'HVPT — Rotacja głosów (Percepcja · ${lang.code.toUpperCase()})',
+      subtitle:
+          'Działa wyłącznie w trybie osłuchu / Shadowingu (oddzielnie od stałego głosu Idola w Accent Lab i próbek native). Dla płatnych API (BYOK) odtwarza tylko zbuforowane warianty — zero ukrytych kosztów.',
+      icon: Icons.surround_sound_rounded,
+      children: [
+        _FlagSwitchTile(
+          title: 'Włącz rotację 2–4 głosów HVPT (${lang.name})',
+          subtitle: hvpt.isEffectivelyEnabled
+              ? 'Aktywna pula: ${hvpt.voiceProfiles.length} głosów (offline fallback → głos główny).'
+              : 'Wybierz min. 2 głosy poniżej i włącz przełącznik.',
+          value: hvpt.enabled,
+          onChanged: (enabled) {
+            var nextProfiles = hvpt.voiceProfiles;
+            if (enabled && nextProfiles.length < HvptVoiceConfig.minPoolSize) {
+              nextProfiles = HvptVoiceConfig.defaultForLanguage(
+                lang.code,
+                enabled: true,
+              ).voiceProfiles;
+            }
+            ref.read(appSettingsProvider.notifier).setHvptConfig(
+                  lang.code,
+                  hvpt.copyWith(enabled: enabled, voiceProfiles: nextProfiles),
+                );
+          },
+        ),
+        const SizedBox(height: 10),
+        const _FieldLabel('Pula głosów Edge Neural (2–4 głosy)'),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: lang.allEdgeVoices.map((opt) {
+            final isSelected = selectedVoiceIds.contains(opt.voiceName);
+            return FilterChip(
+              label: Text(opt.fullLabel),
+              selected: isSelected,
+              showCheckmark: false,
+              selectedColor: AppTheme.greenMatcha.withValues(alpha: 0.2),
+              backgroundColor: AppTheme.surfaceElevated,
+              labelStyle: TextStyle(
+                color: isSelected ? AppTheme.greenMatcha : AppTheme.textLight,
+                fontSize: 12,
+              ),
+              side: BorderSide(
+                color: isSelected
+                    ? AppTheme.greenMatcha
+                    : AppTheme.surfaceBorder,
+              ),
+              onSelected: (selected) {
+                final updated = List<TtsVoiceProfile>.from(hvpt.voiceProfiles);
+                if (selected) {
+                  if (updated.length >= HvptVoiceConfig.maxPoolSize) {
+                    _showSnack(
+                      'Maksymalna pula HVPT to ${HvptVoiceConfig.maxPoolSize} głosy.',
+                    );
+                    return;
+                  }
+                  if (!updated.any((p) => p.voiceId == opt.voiceName)) {
+                    updated.add(
+                      TtsVoiceProfile(
+                        providerType: TtsProviderType.edgeFree,
+                        voiceId: opt.voiceName,
+                        locale: lang.locale,
+                      ),
+                    );
+                  }
+                } else {
+                  updated.removeWhere((p) => p.voiceId == opt.voiceName);
+                }
+                ref.read(appSettingsProvider.notifier).setHvptConfig(
+                      lang.code,
+                      hvpt.copyWith(voiceProfiles: updated),
+                    );
+              },
+            );
+          }).toList(),
+        ),
+      ],
     );
   }
 
