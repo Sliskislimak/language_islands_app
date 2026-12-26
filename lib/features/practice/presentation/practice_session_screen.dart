@@ -89,10 +89,12 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen>
       notifier.pauseContinuousPlayback();
       final log = await notifier.finalizeSessionLog();
 
-      final enableAiCoach =
-          ref.read(appSettingsProvider).valueOrNull?.enableAiCoach ?? false;
+      final settings = ref.read(appSettingsProvider).valueOrNull;
+      final showSelfAssessment =
+          (settings?.enableAiCoach ?? false) ||
+          (settings?.enableDailyPlan ?? false);
 
-      if (log != null && enableAiCoach && mounted) {
+      if (log != null && showSelfAssessment && mounted) {
         final assessment = await showSessionSelfAssessmentSheet(
           context,
           repsExecuted: log.repsExecuted,

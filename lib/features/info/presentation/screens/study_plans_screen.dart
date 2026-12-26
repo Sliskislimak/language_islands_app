@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:language_islands_app/core/models/daily_schedule_slot.dart';
 import 'package:language_islands_app/core/theme/app_theme.dart';
+import 'package:language_islands_app/features/info/presentation/widgets/roadmap_stages_section.dart';
 import 'package:language_islands_app/features/info/providers/schedule_notifier.dart';
+import 'package:language_islands_app/features/settings/providers/app_settings_controller.dart';
 
 class StudyPlansScreen extends ConsumerWidget {
   const StudyPlansScreen({super.key});
@@ -38,6 +40,9 @@ class _StudyPlanBody extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final enableDailyPlan =
+        ref.watch(appSettingsProvider).valueOrNull?.enableDailyPlan ?? false;
+
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
       children: [
@@ -47,6 +52,10 @@ class _StudyPlanBody extends ConsumerWidget {
               'Stały szkielet metody. Harmonogram usuwa decyzje — godziny i przerwy dopasowujesz do życia.',
         ),
         const SizedBox(height: 16),
+        if (enableDailyPlan) ...[
+          const RoadmapStagesSection(),
+          const SizedBox(height: 16),
+        ],
         const _NinetyDayAssumptionsSection(),
         const SizedBox(height: 24),
         const _SectionLabel('Twój Codzienny Protokół (Zero Myślenia)'),

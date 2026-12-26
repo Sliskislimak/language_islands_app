@@ -17,6 +17,7 @@ import 'package:language_islands_app/features/collections/presentation/select_tr
 import 'package:language_islands_app/features/collections/providers/collections_controller.dart';
 import 'package:language_islands_app/features/collections/providers/language_settings_controller.dart';
 import 'package:language_islands_app/features/collections/providers/remote_sync_controller.dart';
+import 'package:language_islands_app/features/daily_plan/presentation/widgets/now_recommendation_card.dart';
 import 'package:language_islands_app/features/info/presentation/screens/philosophy_screen.dart';
 import 'package:language_islands_app/features/info/presentation/screens/study_plans_screen.dart';
 import 'package:language_islands_app/features/metrics/presentation/screens/daily_history_screen.dart';
@@ -42,6 +43,7 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
     final settings = ref.watch(appSettingsProvider).valueOrNull;
     final enableOracleSync = settings?.enableOracleSync ?? true;
     final enableAiCoach = settings?.enableAiCoach ?? false;
+    final enableDailyPlan = settings?.enableDailyPlan ?? false;
     final rawActiveLang =
         ref.watch(defaultTargetLanguageProvider).valueOrNull ?? 'ja';
     final activeLang = rawActiveLang.trim().toLowerCase().isEmpty
@@ -296,6 +298,10 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
 
           return Column(
             children: [
+              if (enableDailyPlan)
+                NowRecommendationCard(
+                  onRequestImport: () => _openImportDialog(context, ref),
+                ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
                 child: Align(

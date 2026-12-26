@@ -3,32 +3,19 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:language_islands_app/core/models/accent_idol.dart';
 import 'package:language_islands_app/core/models/ai_coach_models.dart';
-import 'package:language_islands_app/core/models/sentence.dart';
 import 'package:language_islands_app/core/models/sentence_collection.dart';
 import 'package:language_islands_app/core/models/session_telemetry.dart';
 import 'package:language_islands_app/core/providers/app_providers.dart';
 import 'package:language_islands_app/core/services/ai_coach/ai_coach_context_builder.dart';
 import 'package:language_islands_app/core/services/ai_coach/ai_coach_service.dart';
+import 'package:language_islands_app/core/services/daily_plan/daily_plan_launcher.dart';
 import 'package:language_islands_app/features/accent_lab/providers/accent_idols_controller.dart';
 import 'package:language_islands_app/features/collections/providers/collections_controller.dart';
 import 'package:language_islands_app/features/collections/providers/language_settings_controller.dart';
-import 'package:language_islands_app/features/practice/session_preset.dart';
 import 'package:language_islands_app/features/settings/providers/app_settings_controller.dart';
 
-/// Wynik rozwiązania celu uruchomienia sesji z `NextSessionPlan`.
-class CoachLaunchTarget {
-  const CoachLaunchTarget({
-    required this.collection,
-    required this.focusSentenceIds,
-    required this.sentenceOwnerCollectionIds,
-    required this.preset,
-  });
-
-  final SentenceCollection collection;
-  final List<String> focusSentenceIds;
-  final Map<String, String> sentenceOwnerCollectionIds;
-  final SessionPreset preset;
-}
+export 'package:language_islands_app/core/services/daily_plan/daily_plan_launcher.dart'
+    show CoachLaunchTarget;
 
 class AiCoachMetrics14d {
   const AiCoachMetrics14d({
@@ -333,98 +320,6 @@ class AiCoachController extends Notifier<AiCoachState> {
     NextSessionPlan plan,
     List<SentenceCollection> collections,
   ) {
-    final collectionById = {for (final c in collections) c.id: c};
-    final preferredCol = plan.collectionId != null
-        ? collectionById[plan.collectionId!]
-        : null;
-
-    final matchedSentences = <Sentence>[];
-    final ownerMap = <String, String>{};
-    final ownerIdsOrder = <String>{};
-    final seenSentenceIds = <String>{};
-
-    for (final rawId in plan.focusSentenceIds) {
-      final id = rawId.trim();
-      if (id.isEmpty || !seenSentenceIds.add(id)) continue;
-
-      Sentence? found;
-      String? ownerId;
-
-      if (preferredCol != null) {
-        for (final s in preferredCol.sentences) {
-          if (s.id == id) {
-            found = s;
-            ownerId = preferredCol.id;
-            break;
-          }
-        }
-      }
-
-      if (found == null) {
-        for (final col in collections) {
-          for (final s in col.sentences) {
-            if (s.id == id) {
-              found = s;
-              ownerId = col.id;
-              break;
-            }
-          }
-          if (found != null) break;
-        }
-      }
-
-      if (found != null && ownerId != null) {
-        matchedSentences.add(found);
-        ownerMap[found.id] = ownerId;
-        ownerIdsOrder.add(ownerId);
-      }
-    }
-
-    if (matchedSentences.isNotEmpty) {
-      if (ownerIdsOrder.length == 1) {
-        final singleOwner = collectionById[ownerIdsOrder.first]!;
-        return CoachLaunchTarget(
-          collection: singleOwner,
-          focusSentenceIds: matchedSentences.map((s) => s.id).toList(),
-          sentenceOwnerCollectionIds: ownerMap,
-          preset: plan.toSessionPreset(),
-        );
-      }
-
-      // Sesja przekrojowa z kilku wysp naraz — syntetyczna kolekcja robocza
-      // z mapą `sentenceOwnerCollectionIds`, dzięki czemu każda ocena zapisze się
-      // w pliku właściwej kolekcji.
-      final firstOwner = collectionById[ownerIdsOrder.first]!;
-      final synthetic = SentenceCollection(
-        id: 'coach_cross_${DateTime.now().microsecondsSinceEpoch}',
-        title: 'Sesja AI Coach (${ownerIdsOrder.length} wyspy)',
-        cefrLevel: firstOwner.cefrLevel,
-        tags: const ['ai-coach'],
-        isCustomIsland: true,
-        targetLanguage: firstOwner.targetLanguage,
-        translationLanguage: firstOwner.translationLanguage,
-        warmupAudioPath: plan.warmupClipRelativePath,
-        sentences: matchedSentences,
-      );
-      return CoachLaunchTarget(
-        collection: synthetic,
-        focusSentenceIds: matchedSentences.map((s) => s.id).toList(),
-        sentenceOwnerCollectionIds: ownerMap,
-        preset: plan.toSessionPreset(),
-      );
-    }
-
-    if (preferredCol != null && preferredCol.sentences.isNotEmpty) {
-      return CoachLaunchTarget(
-        collection: preferredCol,
-        focusSentenceIds: const [],
-        sentenceOwnerCollectionIds: const {},
-        preset: plan.toSessionPreset(),
-      );
-    }
-
-    throw StateError(
-      'Żadne ze wskazanych zdań ani kolekcji w planie nie istnieje lokalnie.',
-    );
+    return DailyPlanLauncher.resolveFromNextSessionPlan(plan, collections);
   }
 }

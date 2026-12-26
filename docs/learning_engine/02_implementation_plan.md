@@ -4,7 +4,7 @@ Dokument opisuje architekturę 3-etapowego wdrożenia Adaptacyjnego Silnika Nauk
 
 ### Status etapów
 - **Krok A — Cichy silnik pamięci i automatyzmu (FSRS-6 + ARTS + Delayed-JOL):** **ZREALIZOWANY** (szczegóły i macierz powiązań w `docs/learning_engine/03_step_a_memory_engine_report.md`).
-- **Krok B — `DailyPlanEngine`, rozciągalny plan 12 etapów (90 dni) i Karta „Na teraz”:** **ZAPLANOWANY**.
+- **Krok B — `DailyPlanEngine`, rozciągalny plan 12 etapów (90 dni) i Karta „Na teraz”:** **ZREALIZOWANY** (szczegóły i macierz powiązań w `docs/learning_engine/04_step_b_daily_plan_report.md`).
 - **Krok C — HVPT (Rotacja głosów TTS) + AI Coach v2 (opcjonalna korekta jutra):** **ZAPLANOWANY**.
 
 ---

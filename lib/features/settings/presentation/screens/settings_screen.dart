@@ -629,6 +629,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               .read(appSettingsProvider.notifier)
               .setFeatureFlag(enableAiCoach: v),
         ),
+        const Divider(height: 1),
+        _FlagSwitchTile(
+          title: 'Adaptacyjny Plan Dnia (Zero-Tokenów)',
+          subtitle:
+              'Lokalna karta „Na teraz” (FSRS + konsolidacja snem) oraz 12-etapowy plan 90 dni.',
+          value: settings.enableDailyPlan,
+          onChanged: (v) => ref
+              .read(appSettingsProvider.notifier)
+              .setFeatureFlag(enableDailyPlan: v),
+        ),
       ],
     );
   }

@@ -3,6 +3,7 @@ import 'package:language_islands_app/core/config/learning_engine_config.dart';
 import 'package:language_islands_app/core/services/ai_coach/ai_coach_service.dart';
 import 'package:language_islands_app/core/services/audio_playback_service.dart';
 import 'package:language_islands_app/core/services/azure_tts_service.dart';
+import 'package:language_islands_app/core/services/daily_plan/daily_plan_engine.dart';
 import 'package:language_islands_app/core/services/learning_engine/fsrs_review_service.dart';
 import 'package:language_islands_app/core/services/learning_engine/learning_engine_migration_service.dart';
 import 'package:language_islands_app/core/services/oracle/oracle_island_service.dart';
@@ -14,8 +15,10 @@ import 'package:language_islands_app/data/repositories/collection_repository.dar
 import 'package:language_islands_app/data/repositories/fsrs_state_repository.dart';
 import 'package:language_islands_app/data/repositories/kanji_repository.dart';
 import 'package:language_islands_app/data/repositories/language_settings_repository.dart';
+import 'package:language_islands_app/data/repositories/plan_feedback_repository.dart';
 import 'package:language_islands_app/data/repositories/rating_history_repository.dart';
 import 'package:language_islands_app/data/repositories/remote_database_repository.dart';
+import 'package:language_islands_app/data/repositories/roadmap_state_repository.dart';
 import 'package:language_islands_app/data/repositories/schedule_repository.dart';
 import 'package:language_islands_app/data/repositories/session_log_repository.dart';
 import 'package:language_islands_app/data/repositories/user_metrics_repository.dart';
@@ -125,4 +128,16 @@ final audioPlaybackServiceProvider = Provider<AudioPlaybackService>((ref) {
     await service.dispose();
   });
   return service;
+});
+
+final planFeedbackRepositoryProvider = Provider<PlanFeedbackRepository>((ref) {
+  return PlanFeedbackRepository();
+});
+
+final roadmapStateRepositoryProvider = Provider<RoadmapStateRepository>((ref) {
+  return RoadmapStateRepository();
+});
+
+final dailyPlanEngineProvider = Provider<DailyPlanEngine>((ref) {
+  return DailyPlanEngine();
 });
