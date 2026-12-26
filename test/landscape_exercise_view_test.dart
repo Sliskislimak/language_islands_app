@@ -16,6 +16,7 @@ import 'package:language_islands_app/features/practice/presentation/screens/focu
 import 'package:language_islands_app/features/practice/presentation/widgets/landscape_exercise_view.dart';
 import 'package:language_islands_app/features/practice/providers/practice_session_notifier.dart';
 import 'package:language_islands_app/features/practice/providers/practice_session_state.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeAudioPlaybackService extends AudioPlaybackService {
   @override
@@ -156,6 +157,7 @@ void main() {
   late _MemoryCollectionRepository memoryRepo;
 
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     memoryRepo = _MemoryCollectionRepository();
     memoryRepo.seed(testCollection);
 
@@ -221,7 +223,12 @@ void main() {
       expect(find.byTooltip('Poprzednie zdanie'), findsOneWidget);
       expect(find.byTooltip('Odtwarzaj ciągle'), findsOneWidget);
       expect(find.byTooltip('Następne zdanie'), findsOneWidget);
-      expect(find.byTooltip('Ustawienia odtwarzacza & audio'), findsOneWidget);
+      expect(
+        find.byTooltip(
+          'Ustawienia odtwarzacza & audio (przytrzymaj, aby ułożyć wiersze)',
+        ),
+        findsOneWidget,
+      );
 
       // Core 4 rows in Shadowing
       expect(find.text('おはようございます'), findsOneWidget); // Row 1: Japanese target
@@ -592,6 +599,130 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Cześć, jak się masz?'), findsOneWidget);
 
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('long-press on row enters inline reorder mode and long-press on tune opens layout sheet', (tester) async {
+      setLandscape(tester);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      const russianCollection = SentenceCollection(
+        id: 'col_ru_reorder',
+        title: 'Rosyjski Kolejność',
+        cefrLevel: 'A1',
+        tags: ['ru'],
+        isCustomIsland: false,
+        targetLanguage: 'ru',
+        sentences: [
+          Sentence(
+            id: 'r1',
+            targetText: 'Я живу в большом городе.',
+            phoneticReading: 'Ja żyWU w balSZOM GOradie.',
+            sourceText: 'Mieszkam w dużym mieście.',
+          ),
+        ],
+      );
+
+      memoryRepo.seed(russianCollection);
+      final notifier = container.read(practiceSessionProvider.notifier);
+      notifier.startSession(russianCollection);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: LandscapeExerciseView(onExit: () {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Long-press Polish translation row -> enters inline reorder editor
+      await tester.longPress(find.text('Mieszkam w dużym mieście.'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('landscape_layout_done_button')), findsOneWidget);
+      expect(find.byKey(const ValueKey('inline_reorder_target')), findsOneWidget);
+      expect(find.byKey(const ValueKey('inline_reorder_romaji')), findsOneWidget);
+      expect(find.byKey(const ValueKey('inline_reorder_translation')), findsOneWidget);
+
+      // Exit inline reorder mode
+      await tester.tap(find.byKey(const ValueKey('landscape_layout_done_button')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('landscape_layout_done_button')), findsNothing);
+
+      // Long-press tune button -> opens "Układ i widoczność wierszy" sheet
+      await tester.longPress(find.byKey(const ValueKey('landscape_tune_long_press')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Układ i widoczność wierszy'), findsOneWidget);
+      expect(find.byKey(const ValueKey('sheet_toggle_romaji')), findsOneWidget);
+
+      // Hide phonetic reading from the sheet
+      await tester.tap(find.byKey(const ValueKey('sheet_toggle_romaji')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Gotowe'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Zapis fonetyczny ukryty'), findsOneWidget);
+      expect(find.text('Ja żyWU w balSZOM GOradie.'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('restores persisted row order (target -> translation -> romaji) and hidden state', (tester) async {
+      setLandscape(tester);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      SharedPreferences.setMockInitialValues({
+        'landscape_row_order_v1': ['target', 'translation', 'katakana', 'romaji'],
+        'landscape_hidden_rows_v1': ['romaji'],
+      });
+
+      const russianCollection = SentenceCollection(
+        id: 'col_ru_persisted',
+        title: 'Rosyjski Zapisany',
+        cefrLevel: 'A1',
+        tags: ['ru'],
+        isCustomIsland: false,
+        targetLanguage: 'ru',
+        sentences: [
+          Sentence(
+            id: 'r1',
+            targetText: 'Я живу в большом городе.',
+            phoneticReading: 'Ja żyWU w balSZOM GOradie.',
+            sourceText: 'Mieszkam w dużym mieście.',
+          ),
+        ],
+      );
+
+      memoryRepo.seed(russianCollection);
+      final notifier = container.read(practiceSessionProvider.notifier);
+      notifier.startSession(russianCollection);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: LandscapeExerciseView(onExit: () {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final targetDy = tester.getTopLeft(find.byKey(const ValueKey('landscape_row_target'))).dy;
+      final translationDy = tester.getTopLeft(find.byKey(const ValueKey('landscape_row_translation'))).dy;
+      final romajiDy = tester.getTopLeft(find.byKey(const ValueKey('landscape_row_romaji'))).dy;
+
+      expect(targetDy, lessThan(translationDy));
+      expect(translationDy, lessThan(romajiDy));
+      expect(find.text('Zapis fonetyczny ukryty'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

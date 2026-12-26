@@ -9,6 +9,77 @@ import 'package:language_islands_app/features/practice/presentation/widgets/audi
 import 'package:language_islands_app/features/practice/providers/practice_session_notifier.dart';
 import 'package:language_islands_app/features/practice/providers/practice_session_state.dart';
 import 'package:language_islands_app/features/practice/sentence_display_lines.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Vertical row slots available in [LandscapeExerciseView].
+enum LandscapeRowType {
+  target,
+  katakana,
+  romaji,
+  translation;
+
+  static const List<LandscapeRowType> defaultOrder = [
+    LandscapeRowType.target,
+    LandscapeRowType.katakana,
+    LandscapeRowType.romaji,
+    LandscapeRowType.translation,
+  ];
+
+  String labelFor(String targetLangName) => switch (this) {
+        LandscapeRowType.target => '$targetLangName (tekst docelowy)',
+        LandscapeRowType.katakana => 'Katakana / Hiragana',
+        LandscapeRowType.romaji => 'Zapis fonetyczny',
+        LandscapeRowType.translation => 'Tłumaczenie (PL)',
+      };
+
+  String hiddenLabelFor(String targetLangName) => switch (this) {
+        LandscapeRowType.target => '$targetLangName ukryty',
+        LandscapeRowType.katakana => 'Katakana ukryta',
+        LandscapeRowType.romaji => 'Zapis fonetyczny ukryty',
+        LandscapeRowType.translation => 'Tłumaczenie ukryte',
+      };
+
+  Key get toggleKey => switch (this) {
+        LandscapeRowType.target =>
+          const ValueKey('landscape_toggle_target_visibility'),
+        LandscapeRowType.katakana =>
+          const ValueKey('landscape_toggle_katakana_visibility'),
+        LandscapeRowType.romaji =>
+          const ValueKey('landscape_toggle_romaji_visibility'),
+        LandscapeRowType.translation =>
+          const ValueKey('landscape_toggle_translation_visibility'),
+      };
+
+  Color get accentColor => switch (this) {
+        LandscapeRowType.target => AppTheme.sakuraPrimary,
+        LandscapeRowType.katakana => AppTheme.phoneticText,
+        LandscapeRowType.romaji => AppTheme.yellowPrompt,
+        LandscapeRowType.translation => AppTheme.textMuted,
+      };
+
+  static LandscapeRowType? tryParse(String raw) {
+    for (final value in LandscapeRowType.values) {
+      if (value.name == raw) return value;
+    }
+    return null;
+  }
+
+  static List<LandscapeRowType> normalizeOrder(Iterable<String> rawNames) {
+    final result = <LandscapeRowType>[];
+    for (final raw in rawNames) {
+      final parsed = tryParse(raw);
+      if (parsed != null && !result.contains(parsed)) {
+        result.add(parsed);
+      }
+    }
+    for (final fallback in defaultOrder) {
+      if (!result.contains(fallback)) {
+        result.add(fallback);
+      }
+    }
+    return result;
+  }
+}
 
 /// Dedicated horizontal Desk / Landscape mode view for Shadowing & Active Recall.
 ///
@@ -29,16 +100,20 @@ class LandscapeExerciseView extends ConsumerStatefulWidget {
 }
 
 class _LandscapeExerciseViewState extends ConsumerState<LandscapeExerciseView> {
+  static const String _orderPrefsKey = 'landscape_row_order_v1';
+  static const String _hiddenPrefsKey = 'landscape_hidden_rows_v1';
+
   final FocusNode _focusNode = FocusNode();
 
-  bool _hideTarget = false;
-  bool _hideKatakana = false;
-  bool _hideRomaji = false;
-  bool _hideTranslation = false;
+  List<LandscapeRowType> _rowOrder =
+      List<LandscapeRowType>.from(LandscapeRowType.defaultOrder);
+  Set<LandscapeRowType> _hiddenRows = <LandscapeRowType>{};
+  bool _isEditingLayout = false;
 
   @override
   void initState() {
     super.initState();
+    _loadLayoutPrefs();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         _focusNode.requestFocus();
@@ -50,6 +125,263 @@ class _LandscapeExerciseViewState extends ConsumerState<LandscapeExerciseView> {
   void dispose() {
     _focusNode.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadLayoutPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedOrder = prefs.getStringList(_orderPrefsKey);
+      final savedHidden = prefs.getStringList(_hiddenPrefsKey);
+      if (!mounted) return;
+      setState(() {
+        if (savedOrder != null && savedOrder.isNotEmpty) {
+          _rowOrder = LandscapeRowType.normalizeOrder(savedOrder);
+        }
+        if (savedHidden != null) {
+          _hiddenRows = savedHidden
+              .map(LandscapeRowType.tryParse)
+              .whereType<LandscapeRowType>()
+              .toSet();
+        }
+      });
+    } catch (_) {
+      // Ignore storage errors gracefully in tests or restricted environments.
+    }
+  }
+
+  Future<void> _saveLayoutPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+        _orderPrefsKey,
+        _rowOrder.map((e) => e.name).toList(),
+      );
+      await prefs.setStringList(
+        _hiddenPrefsKey,
+        _hiddenRows.map((e) => e.name).toList(),
+      );
+    } catch (_) {
+      // Best-effort persistence.
+    }
+  }
+
+  void _toggleRowVisibility(LandscapeRowType row) {
+    setState(() {
+      if (_hiddenRows.contains(row)) {
+        _hiddenRows.remove(row);
+      } else {
+        _hiddenRows.add(row);
+      }
+    });
+    _saveLayoutPrefs();
+  }
+
+  void _reorderActiveRows(
+    List<LandscapeRowType> activeRows,
+    int oldIndex,
+    int newIndex,
+  ) {
+    if (oldIndex < newIndex) newIndex -= 1;
+    if (oldIndex == newIndex) return;
+    if (oldIndex < 0 || oldIndex >= activeRows.length) return;
+    if (newIndex < 0 || newIndex >= activeRows.length) return;
+
+    final reorderedActive = List<LandscapeRowType>.from(activeRows);
+    final moved = reorderedActive.removeAt(oldIndex);
+    reorderedActive.insert(newIndex, moved);
+
+    // Map reordered active rows back into the full _rowOrder slots
+    // so currently absent rows (e.g. katakana on Russian cards) keep their positions.
+    var cursor = 0;
+    final nextFull = <LandscapeRowType>[];
+    for (final slot in _rowOrder) {
+      if (reorderedActive.contains(slot)) {
+        nextFull.add(reorderedActive[cursor++]);
+      } else {
+        nextFull.add(slot);
+      }
+    }
+
+    setState(() {
+      _rowOrder = nextFull;
+    });
+    _saveLayoutPrefs();
+  }
+
+  void _resetLayoutToDefault() {
+    setState(() {
+      _rowOrder = List<LandscapeRowType>.from(LandscapeRowType.defaultOrder);
+      _hiddenRows = <LandscapeRowType>{};
+    });
+    _saveLayoutPrefs();
+  }
+
+  void _enterInlineEditMode() {
+    if (!_isEditingLayout) {
+      HapticFeedback.mediumImpact();
+      setState(() => _isEditingLayout = true);
+    }
+  }
+
+  Future<void> _openLayoutSettingsSheet(
+    BuildContext context,
+    String targetLangName,
+  ) async {
+    HapticFeedback.mediumImpact();
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppTheme.surface,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.swap_vert_rounded,
+                          color: AppTheme.sakuraPrimary,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Układ i widoczność wierszy',
+                            style: TextStyle(
+                              color: AppTheme.textLight,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            _resetLayoutToDefault();
+                            setSheetState(() {});
+                          },
+                          child: const Text(
+                            'Domyślny',
+                            style: TextStyle(
+                              color: AppTheme.textMuted,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.of(sheetContext).pop(),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppTheme.sakuraPrimary,
+                            foregroundColor: AppTheme.bgDark,
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                          ),
+                          child: const Text('Gotowe'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Przeciągnij uchwyt, aby zmienić kolejność, lub stuknij oko, aby ukryć element.',
+                      style: TextStyle(
+                        color: AppTheme.textMuted,
+                        fontSize: 12,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 240),
+                      child: ReorderableListView.builder(
+                        shrinkWrap: true,
+                        buildDefaultDragHandles: false,
+                        itemCount: _rowOrder.length,
+                        onReorder: (oldIndex, newIndex) {
+                          _reorderActiveRows(_rowOrder, oldIndex, newIndex);
+                          setSheetState(() {});
+                        },
+                        itemBuilder: (_, index) {
+                          final row = _rowOrder[index];
+                          final isHidden = _hiddenRows.contains(row);
+                          return Padding(
+                            key: ValueKey('sheet_row_${row.name}'),
+                            padding: const EdgeInsets.symmetric(vertical: 3),
+                            child: Material(
+                              color: AppTheme.bgDark,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                side: const BorderSide(
+                                  color: AppTheme.surfaceBorder,
+                                ),
+                              ),
+                              child: ListTile(
+                                dense: true,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 0,
+                                ),
+                                leading: ReorderableDragStartListener(
+                                  index: index,
+                                  child: const Padding(
+                                    padding: EdgeInsets.all(4),
+                                    child: Icon(
+                                      Icons.drag_indicator_rounded,
+                                      color: AppTheme.textMuted,
+                                      size: 20,
+                                    ),
+                                  ),
+                                ),
+                                title: Text(
+                                  row.labelFor(targetLangName),
+                                  style: TextStyle(
+                                    color: isHidden
+                                        ? AppTheme.textMuted
+                                        : AppTheme.textLight,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    decoration: isHidden
+                                        ? TextDecoration.lineThrough
+                                        : null,
+                                  ),
+                                ),
+                                trailing: IconButton(
+                                  key: ValueKey('sheet_toggle_${row.name}'),
+                                  icon: Icon(
+                                    isHidden
+                                        ? Icons.visibility_off_rounded
+                                        : Icons.visibility_outlined,
+                                    size: 20,
+                                    color: isHidden
+                                        ? AppTheme.textMuted
+                                        : row.accentColor,
+                                  ),
+                                  tooltip: isHidden ? 'Pokaż' : 'Ukryj',
+                                  onPressed: () {
+                                    _toggleRowVisibility(row);
+                                    setSheetState(() {});
+                                  },
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   Future<void> _handleRevealOrPlay(
@@ -383,18 +715,52 @@ class _LandscapeExerciseViewState extends ConsumerState<LandscapeExerciseView> {
                 onPressed: totalCount > 0 ? _handleSkipNext : null,
               ),
               const SizedBox(width: 4),
-              IconButton(
-                icon: const Icon(
-                  Icons.tune_rounded,
-                  color: AppTheme.textLight,
-                  size: 20,
+              if (_isEditingLayout)
+                IconButton(
+                  key: const ValueKey('landscape_layout_done_button'),
+                  icon: const Icon(
+                    Icons.check_circle_rounded,
+                    color: AppTheme.sakuraPrimary,
+                    size: 22,
+                  ),
+                  tooltip: 'Zakończ układanie',
+                  splashRadius: 18,
+                  padding: EdgeInsets.zero,
+                  constraints:
+                      const BoxConstraints(minWidth: 32, minHeight: 32),
+                  onPressed: () => setState(() => _isEditingLayout = false),
+                )
+              else
+                Tooltip(
+                  message:
+                      'Ustawienia odtwarzacza & audio (przytrzymaj, aby ułożyć wiersze)',
+                  triggerMode: TooltipTriggerMode.manual,
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      key: const ValueKey('landscape_tune_long_press'),
+                      borderRadius: BorderRadius.circular(18),
+                      onTap: () => showAudioSettingsSheet(context, ref),
+                      onLongPress: () {
+                        final targetLang =
+                            AppLanguage.find(session.targetLanguage);
+                        _openLayoutSettingsSheet(
+                          context,
+                          targetLang?.name ?? 'Japoński',
+                        );
+                      },
+                      child: const SizedBox(
+                        width: 32,
+                        height: 32,
+                        child: Icon(
+                          Icons.tune_rounded,
+                          color: AppTheme.textLight,
+                          size: 20,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-                tooltip: 'Ustawienia odtwarzacza & audio',
-                splashRadius: 18,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                onPressed: () => showAudioSettingsSheet(context, ref),
-              ),
             ],
           );
 
@@ -443,7 +809,8 @@ class _LandscapeExerciseViewState extends ConsumerState<LandscapeExerciseView> {
     );
   }
 
-  /// Core Content Area: 4 distinct vertically ordered rows with auto-fit scaling.
+  /// Core Content Area: dynamically ordered rows with auto-fit scaling,
+  /// per-row eye visibility toggles, and inline drag-to-reorder on long press.
   Widget _buildCoreContent({
     required Sentence sentence,
     required PracticeMode mode,
@@ -460,118 +827,111 @@ class _LandscapeExerciseViewState extends ConsumerState<LandscapeExerciseView> {
         : null;
     final targetLangName = targetLang?.name ?? 'Japoński';
 
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Spacer(flex: 3),
+    final activeRows = _rowOrder.where((row) {
+      return switch (row) {
+        LandscapeRowType.target => !isRecallHidden,
+        LandscapeRowType.katakana => !isRecallHidden && lines.katakana != null,
+        LandscapeRowType.romaji => !isRecallHidden && lines.romaji != null,
+        LandscapeRowType.translation => true,
+      };
+    }).toList();
 
-          // If Active Recall is unrevealed, conceal Rows 1-3 with a placeholder and reveal trigger
-          if (isRecallHidden) ...[
-            _buildConcealedRecallBlock(sentence, mode, targetLangName),
-          ] else ...[
-            // ROW 1: Original target script (Cyrillic / Kanji / Kana / etc.)
-            _AutoFitRow(
-              text: lines.targetText,
-              style: TextStyle(
-                color: AppTheme.sakuraPrimary,
-                fontSize: 44,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 1.5,
-                shadows: isTargetActive
-                    ? const [
-                        Shadow(
-                          color: AppTheme.sakuraAccent,
-                          blurRadius: 18,
-                        ),
-                      ]
-                    : null,
-              ),
-              isHighlighted: isTargetActive,
-              badgeText: isTargetActive
-                  ? (sentence.hasCustomTargetAudio
-                      ? '🎙️ Głos docelowy'
-                      : 'Audio docelowe')
+    if (_isEditingLayout && activeRows.isNotEmpty) {
+      return _buildInlineReorderEditor(
+        activeRows: activeRows,
+        sentence: sentence,
+        lines: lines,
+        targetLangName: targetLangName,
+      );
+    }
+
+    Widget buildRow(LandscapeRowType row) {
+      final isHidden = _hiddenRows.contains(row);
+      return switch (row) {
+        LandscapeRowType.target => _AutoFitRow(
+            key: const ValueKey('landscape_row_target'),
+            text: lines.targetText,
+            style: TextStyle(
+              color: AppTheme.sakuraPrimary,
+              fontSize: 44,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.5,
+              shadows: isTargetActive
+                  ? const [
+                      Shadow(
+                        color: AppTheme.sakuraAccent,
+                        blurRadius: 18,
+                      ),
+                    ]
                   : null,
-              badgeColor: AppTheme.sakuraPrimary,
-              isHidden: _hideTarget,
-              hiddenLabel: '$targetLangName ukryty',
-              toggleKey: const ValueKey('landscape_toggle_target_visibility'),
-              toggleTooltip: _hideTarget
-                  ? 'Pokaż tekst docelowy'
-                  : 'Ukryj tekst docelowy',
-              onToggleVisibility: () {
-                setState(() => _hideTarget = !_hideTarget);
-              },
-              onTap: () => _handleRevealOrPlay(sentence, mode, isRevealed),
             ),
-
-            // ROW 2: Phonetic script (Katakana / Hiragana) - Secondary Decoding Script
-            if (lines.katakana != null) ...[
-              const Spacer(flex: 1),
-              _AutoFitRow(
-                text: lines.katakana!,
-                style: TextStyle(
-                  color: isTargetActive
-                      ? AppTheme.sakuraAccent
-                      : AppTheme.phoneticText,
-                  fontSize: 26,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 1.0,
-                ),
-                isHighlighted: isTargetActive,
-                isHidden: _hideKatakana,
-                hiddenLabel: 'Katakana ukryta',
-                toggleKey: const ValueKey('landscape_toggle_katakana_visibility'),
-                toggleTooltip: _hideKatakana
-                    ? 'Pokaż katakanę'
-                    : 'Ukryj katakanę',
-                onToggleVisibility: () {
-                  setState(() => _hideKatakana = !_hideKatakana);
-                },
-                onTap: () => _handleRevealOrPlay(sentence, mode, isRevealed),
-              ),
-            ],
-
-            // ROW 3: Phonetic transcription (Romaji / Latin reading) - Smooth Pronunciation
-            if (lines.romaji != null) ...[
-              const Spacer(flex: 1),
-              _AutoFitRow(
-                text: lines.romaji!,
-                style: TextStyle(
-                  color: AppTheme.yellowPrompt,
-                  fontSize: 22,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.6,
-                  shadows: isTargetActive
-                      ? const [
-                          Shadow(
-                            color: AppTheme.yellowPrompt,
-                            blurRadius: 12,
-                          ),
-                        ]
-                      : null,
-                ),
-                isHighlighted: isTargetActive,
-                isHidden: _hideRomaji,
-                hiddenLabel: 'Zapis fonetyczny ukryty',
-                toggleKey: const ValueKey('landscape_toggle_romaji_visibility'),
-                toggleTooltip: _hideRomaji
-                    ? 'Pokaż zapis fonetyczny'
-                    : 'Ukryj zapis fonetyczny',
-                onToggleVisibility: () {
-                  setState(() => _hideRomaji = !_hideRomaji);
-                },
-                onTap: () => _handleRevealOrPlay(sentence, mode, isRevealed),
-              ),
-            ],
-          ],
-
-          const Spacer(flex: 2),
-
-          // ROW 4: Translation (Native Language / PL) - Semantic Anchor
-          _AutoFitRow(
+            isHighlighted: isTargetActive,
+            badgeText: isTargetActive
+                ? (sentence.hasCustomTargetAudio
+                    ? '🎙️ Głos docelowy'
+                    : 'Audio docelowe')
+                : null,
+            badgeColor: AppTheme.sakuraPrimary,
+            isHidden: isHidden,
+            hiddenLabel: row.hiddenLabelFor(targetLangName),
+            toggleKey: row.toggleKey,
+            toggleTooltip: isHidden
+                ? 'Pokaż tekst docelowy'
+                : 'Ukryj tekst docelowy',
+            onToggleVisibility: () => _toggleRowVisibility(row),
+            onLongPress: _enterInlineEditMode,
+            onTap: () => _handleRevealOrPlay(sentence, mode, isRevealed),
+          ),
+        LandscapeRowType.katakana => _AutoFitRow(
+            key: const ValueKey('landscape_row_katakana'),
+            text: lines.katakana ?? '',
+            style: TextStyle(
+              color: isTargetActive
+                  ? AppTheme.sakuraAccent
+                  : AppTheme.phoneticText,
+              fontSize: 26,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 1.0,
+            ),
+            isHighlighted: isTargetActive,
+            isHidden: isHidden,
+            hiddenLabel: row.hiddenLabelFor(targetLangName),
+            toggleKey: row.toggleKey,
+            toggleTooltip: isHidden ? 'Pokaż katakanę' : 'Ukryj katakanę',
+            onToggleVisibility: () => _toggleRowVisibility(row),
+            onLongPress: _enterInlineEditMode,
+            onTap: () => _handleRevealOrPlay(sentence, mode, isRevealed),
+          ),
+        LandscapeRowType.romaji => _AutoFitRow(
+            key: const ValueKey('landscape_row_romaji'),
+            text: lines.romaji ?? '',
+            style: TextStyle(
+              color: AppTheme.yellowPrompt,
+              fontSize: 22,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.6,
+              shadows: isTargetActive
+                  ? const [
+                      Shadow(
+                        color: AppTheme.yellowPrompt,
+                        blurRadius: 12,
+                      ),
+                    ]
+                  : null,
+            ),
+            isHighlighted: isTargetActive,
+            isHidden: isHidden,
+            hiddenLabel: row.hiddenLabelFor(targetLangName),
+            toggleKey: row.toggleKey,
+            toggleTooltip: isHidden
+                ? 'Pokaż zapis fonetyczny'
+                : 'Ukryj zapis fonetyczny',
+            onToggleVisibility: () => _toggleRowVisibility(row),
+            onLongPress: _enterInlineEditMode,
+            onTap: () => _handleRevealOrPlay(sentence, mode, isRevealed),
+          ),
+        LandscapeRowType.translation => _AutoFitRow(
+            key: const ValueKey('landscape_row_translation'),
             text: sentence.sourceText,
             style: TextStyle(
               color: isTranslationActive
@@ -602,21 +962,184 @@ class _LandscapeExerciseViewState extends ConsumerState<LandscapeExerciseView> {
             badgeColor: isTranslationActive
                 ? AppTheme.yellowPrompt
                 : AppTheme.textMuted,
-            isHidden: _hideTranslation,
-            hiddenLabel: 'Tłumaczenie ukryte',
-            toggleKey: const ValueKey('landscape_toggle_translation_visibility'),
-            toggleTooltip: _hideTranslation
+            isHidden: isHidden,
+            hiddenLabel: row.hiddenLabelFor(targetLangName),
+            toggleKey: row.toggleKey,
+            toggleTooltip: isHidden
                 ? 'Pokaż tłumaczenie'
                 : 'Ukryj tłumaczenie',
-            onToggleVisibility: () {
-              setState(() => _hideTranslation = !_hideTranslation);
-            },
+            onToggleVisibility: () => _toggleRowVisibility(row),
+            onLongPress: _enterInlineEditMode,
             onTap: () => _handleRevealOrPlay(sentence, mode, isRevealed),
           ),
+      };
+    }
 
-          const Spacer(flex: 3),
-        ],
+    final children = <Widget>[const Spacer(flex: 3)];
+
+    if (isRecallHidden) {
+      children.add(_buildConcealedRecallBlock(sentence, mode, targetLangName));
+      children.add(const Spacer(flex: 2));
+      children.add(buildRow(LandscapeRowType.translation));
+    } else {
+      for (var i = 0; i < activeRows.length; i++) {
+        if (i > 0) {
+          children.add(const Spacer(flex: 1));
+        }
+        children.add(buildRow(activeRows[i]));
+      }
+    }
+
+    children.add(const Spacer(flex: 3));
+
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
       ),
+    );
+  }
+
+  Widget _buildInlineReorderEditor({
+    required List<LandscapeRowType> activeRows,
+    required Sentence sentence,
+    required SentenceDisplayLines lines,
+    required String targetLangName,
+  }) {
+    String previewFor(LandscapeRowType row) => switch (row) {
+          LandscapeRowType.target => lines.targetText,
+          LandscapeRowType.katakana => lines.katakana ?? '',
+          LandscapeRowType.romaji => lines.romaji ?? '',
+          LandscapeRowType.translation => sentence.sourceText,
+        };
+
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Przytrzymaj uchwyt ⋮⋮ i przeciągnij wiersz w wybrane miejsce',
+                  style: TextStyle(
+                    color: AppTheme.textMuted,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              TextButton(
+                key: const ValueKey('landscape_layout_reset_button'),
+                style: TextButton.styleFrom(
+                  foregroundColor: AppTheme.textMuted,
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                ),
+                onPressed: _resetLayoutToDefault,
+                child: const Text('Domyślny', style: TextStyle(fontSize: 12)),
+              ),
+              const SizedBox(width: 6),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppTheme.sakuraPrimary,
+                  foregroundColor: AppTheme.bgDark,
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                ),
+                onPressed: () => setState(() => _isEditingLayout = false),
+                child: const Text(
+                  'Gotowe',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Flexible(
+          child: ReorderableListView.builder(
+            shrinkWrap: true,
+            buildDefaultDragHandles: false,
+            itemCount: activeRows.length,
+            onReorder: (oldIndex, newIndex) {
+              _reorderActiveRows(activeRows, oldIndex, newIndex);
+            },
+            itemBuilder: (context, index) {
+              final row = activeRows[index];
+              final isHidden = _hiddenRows.contains(row);
+              return Padding(
+                key: ValueKey('inline_reorder_${row.name}'),
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Material(
+                  color: AppTheme.surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    side: BorderSide(
+                      color: row.accentColor.withValues(alpha: 0.45),
+                    ),
+                  ),
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 2,
+                    ),
+                    leading: ReorderableDragStartListener(
+                      index: index,
+                      child: const Padding(
+                        padding: EdgeInsets.all(4),
+                        child: Icon(
+                          Icons.drag_indicator_rounded,
+                          color: AppTheme.textMuted,
+                          size: 22,
+                        ),
+                      ),
+                    ),
+                    title: Text(
+                      row.labelFor(targetLangName),
+                      style: const TextStyle(
+                        color: AppTheme.textMuted,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    subtitle: Text(
+                      previewFor(row),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: isHidden
+                            ? AppTheme.textMuted.withValues(alpha: 0.6)
+                            : AppTheme.textLight,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        decoration:
+                            isHidden ? TextDecoration.lineThrough : null,
+                      ),
+                    ),
+                    trailing: IconButton(
+                      key: ValueKey('inline_toggle_${row.name}'),
+                      icon: Icon(
+                        isHidden
+                            ? Icons.visibility_off_rounded
+                            : Icons.visibility_outlined,
+                        size: 20,
+                        color: isHidden ? AppTheme.textMuted : row.accentColor,
+                      ),
+                      tooltip: isHidden ? 'Pokaż' : 'Ukryj',
+                      onPressed: () => _toggleRowVisibility(row),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 
@@ -684,6 +1207,7 @@ class _LandscapeExerciseViewState extends ConsumerState<LandscapeExerciseView> {
 /// Dynamic auto-fit single line row that fills the width without clipping or overflowing.
 class _AutoFitRow extends StatelessWidget {
   const _AutoFitRow({
+    super.key,
     required this.text,
     required this.style,
     this.isHighlighted = false,
@@ -694,6 +1218,7 @@ class _AutoFitRow extends StatelessWidget {
     this.toggleKey,
     this.toggleTooltip,
     this.onToggleVisibility,
+    this.onLongPress,
     this.onTap,
   });
 
@@ -707,6 +1232,7 @@ class _AutoFitRow extends StatelessWidget {
   final Key? toggleKey;
   final String? toggleTooltip;
   final VoidCallback? onToggleVisibility;
+  final VoidCallback? onLongPress;
   final VoidCallback? onTap;
 
   @override
@@ -721,6 +1247,7 @@ class _AutoFitRow extends StatelessWidget {
               child: InkWell(
                 key: toggleKey,
                 onTap: onToggleVisibility,
+                onLongPress: onLongPress,
                 borderRadius: BorderRadius.circular(10),
                 child: Container(
                   padding: const EdgeInsets.symmetric(
@@ -760,6 +1287,7 @@ class _AutoFitRow extends StatelessWidget {
           )
         : GestureDetector(
             onTap: onTap,
+            onLongPress: onLongPress,
             behavior: HitTestBehavior.opaque,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 200),
