@@ -26,14 +26,23 @@ class AppSettingsController extends AsyncNotifier<AppSettings> {
     bool? enableAccentLab,
     bool? enableOracleSync,
     bool? enableAiCoach,
+    bool? enableDailyPlan,
   }) async {
     final current = state.valueOrNull ?? await future;
     final updated = current.copyWith(
       enableAccentLab: enableAccentLab,
       enableOracleSync: enableOracleSync,
       enableAiCoach: enableAiCoach,
+      enableDailyPlan: enableDailyPlan,
     );
     await updateSettings(updated);
+  }
+
+  Future<void> setLearningEngineMigrationVersion(int version) async {
+    final current = state.valueOrNull ?? await future;
+    await updateSettings(
+      current.copyWith(learningEngineMigrationVersion: version),
+    );
   }
 
   Future<void> setOracleServerUrl(String url) async {

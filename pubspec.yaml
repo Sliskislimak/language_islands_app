@@ -38,6 +38,9 @@ dependencies:
   google_fonts: ^6.2.1
   just_audio_windows: ^0.2.3
 
+  # Pure-Dart Spaced Repetition Scheduler (FSRS-6, zero FFI/native plugins)
+  fsrs: ^2.0.1
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

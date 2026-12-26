@@ -21,31 +21,51 @@ class FocusModeScreen extends ConsumerStatefulWidget {
   ConsumerState<FocusModeScreen> createState() => _FocusModeScreenState();
 }
 
-class _FocusModeScreenState extends ConsumerState<FocusModeScreen> {
+class _FocusModeScreenState extends ConsumerState<FocusModeScreen>
+    with WidgetsBindingObserver {
   late int _cardIndex;
   final _focusNode = FocusNode();
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _cardIndex = widget.initialIndex;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       ref
           .read(practiceSessionProvider.notifier)
-          .setActiveSentenceIndex(_cardIndex);
+          .enterFocusMode(initialVisibleIndex: widget.initialIndex);
+      final session = ref.read(practiceSessionProvider);
+      if (session != null && mounted) {
+        final queueLen = session.focusQueueSentences.length;
+        if (queueLen > 0) {
+          setState(
+            () => _cardIndex = session.activeQueueIndex.clamp(0, queueLen - 1),
+          );
+        }
+      }
       _focusNode.requestFocus();
     });
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    ref
+        .read(practiceSessionProvider.notifier)
+        .handleAppLifecycleStateChanged(state);
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _focusNode.dispose();
     super.dispose();
   }
 
   Sentence? _sentenceAt(int index) {
     final session = ref.read(practiceSessionProvider);
-    final sentences = session?.visibleSentences ?? [];
+    final sentences = session?.focusQueueSentences ?? const <Sentence>[];
     if (sentences.isEmpty || index < 0 || index >= sentences.length) {
       return null;
     }
@@ -54,7 +74,7 @@ class _FocusModeScreenState extends ConsumerState<FocusModeScreen> {
 
   void _goToIndex(int index) {
     final session = ref.read(practiceSessionProvider);
-    final count = session?.visibleSentences.length ?? 0;
+    final count = session?.focusQueueSentences.length ?? 0;
     if (count == 0) return;
     final next = index.clamp(0, count - 1);
     final prev = _cardIndex;
@@ -66,15 +86,15 @@ class _FocusModeScreenState extends ConsumerState<FocusModeScreen> {
         ref.read(practiceSessionProvider.notifier).skipToPreviousSentence();
       }
     } else {
-      ref.read(practiceSessionProvider.notifier).setActiveSentenceIndex(next);
+      ref.read(practiceSessionProvider.notifier).setFocusQueueIndex(next);
     }
   }
 
-  void _syncCardIndexToVisible() {
+  void _syncCardIndexToQueue() {
     if (!mounted) return;
     final session = ref.read(practiceSessionProvider);
     if (session == null) return;
-    final sentences = session.visibleSentences;
+    final sentences = session.focusQueueSentences;
     if (sentences.isEmpty) {
       if (_cardIndex != 0) {
         setState(() => _cardIndex = 0);
@@ -82,14 +102,9 @@ class _FocusModeScreenState extends ConsumerState<FocusModeScreen> {
       return;
     }
 
-    final currentId = session.activeSentenceId;
-    final byId = sentences.indexWhere((s) => s.id == currentId);
-    final next = byId >= 0 ? byId : _cardIndex.clamp(0, sentences.length - 1);
+    final next = session.activeQueueIndex.clamp(0, sentences.length - 1);
     if (next != _cardIndex) {
       setState(() => _cardIndex = next);
-    }
-    if (byId < 0) {
-      ref.read(practiceSessionProvider.notifier).setActiveSentenceIndex(next);
     }
   }
 
@@ -148,17 +163,17 @@ class _FocusModeScreenState extends ConsumerState<FocusModeScreen> {
       practiceSessionProvider.select(
         (s) => s?.filterOnlyWeakSentences ?? false,
       ),
-      (previous, next) => _syncCardIndexToVisible(),
+      (previous, next) => _syncCardIndexToQueue(),
     );
     ref.listen<int>(
-      practiceSessionProvider.select((s) => s?.visibleSentences.length ?? 0),
-      (previous, next) => _syncCardIndexToVisible(),
+      practiceSessionProvider.select((s) => s?.focusQueueSentences.length ?? 0),
+      (previous, next) => _syncCardIndexToQueue(),
     );
-    ref.listen<String?>(
-      practiceSessionProvider.select((s) => s?.activeSentenceId),
+    ref.listen<int>(
+      practiceSessionProvider.select((s) => s?.activeQueueIndex ?? 0),
       (previous, next) {
-        if (next != null && next != previous) {
-          _syncCardIndexToVisible();
+        if (next != previous) {
+          _syncCardIndexToQueue();
         }
       },
     );
@@ -183,7 +198,7 @@ class _FocusModeScreenState extends ConsumerState<FocusModeScreen> {
       );
     }
 
-    final sentences = session.visibleSentences;
+    final sentences = session.focusQueueSentences;
     if (sentences.isEmpty) {
       return Scaffold(
         backgroundColor: AppTheme.bgDark,

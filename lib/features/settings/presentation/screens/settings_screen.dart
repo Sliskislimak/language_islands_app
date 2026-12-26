@@ -11,6 +11,7 @@ import 'package:language_islands_app/core/services/tts/elevenlabs_tts_provider.d
 import 'package:language_islands_app/core/theme/app_theme.dart';
 import 'package:language_islands_app/features/collections/providers/collections_controller.dart';
 import 'package:language_islands_app/features/collections/providers/language_settings_controller.dart';
+import 'package:language_islands_app/features/metrics/providers/metrics_controller.dart';
 import 'package:language_islands_app/features/settings/providers/app_settings_controller.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -61,6 +62,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _isTestingTranslation = false;
   bool _isFetchingVoices = false;
   bool _isTestingOracle = false;
+  bool _isResettingFsrs = false;
   String? _oracleTestResult;
   bool _oracleTestSuccess = false;
   List<ElevenLabsVoice> _elevenLabsVoices = const [];
@@ -405,8 +407,130 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 _buildApiKeysSection(),
                 const SizedBox(height: 16),
                 _buildOracleSection(),
+                const SizedBox(height: 16),
+                _buildLearningEngineSection(settings),
               ],
             ),
+    );
+  }
+
+  Future<void> _confirmAndResetLearningEngine() async {
+    if (_isResettingFsrs) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: AppTheme.surfaceBorder),
+        ),
+        title: const Text(
+          'Wyzerować oceny i zresetować FSRS?',
+          style: TextStyle(
+            color: AppTheme.textLight,
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        content: const Text(
+          'Operacja wyzeruje oceny gwiazdkowe (Shadowing i Recall) we wszystkich kolekcjach oraz zainicjalizuje czysty stan kart FSRS (State.learning, UTC).\n\n'
+          'Zachowane zostaną wszystkie kolekcje, zdania, pliki audio, notatki, emoji oraz liczniki REPS.',
+          style: TextStyle(
+            color: AppTheme.textMuted,
+            fontSize: 13,
+            height: 1.45,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text(
+              'Anuluj',
+              style: TextStyle(color: AppTheme.textMuted),
+            ),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppTheme.sakuraPrimary,
+              foregroundColor: AppTheme.bgDark,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Wyzeruj oceny i uruchom FSRS'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+    setState(() => _isResettingFsrs = true);
+    try {
+      final result = await ref
+          .read(learningEngineMigrationServiceProvider)
+          .executeCleanMigration();
+      ref.invalidate(collectionsControllerProvider);
+      ref.invalidate(appSettingsProvider);
+      ref.invalidate(metricsControllerProvider);
+      if (mounted) {
+        _showSnack(
+          'Zresetowano FSRS (${result.resetRatingsCount} zdań wyzerowanych, REPS zachowane).',
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        _showSnack('Błąd resetu FSRS: $e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isResettingFsrs = false);
+      }
+    }
+  }
+
+  Widget _buildLearningEngineSection(AppSettings settings) {
+    final isMigrated = settings.learningEngineMigrationVersion >= 1;
+    return _SettingsCard(
+      title: '6. Silnik Pamięci (FSRS · ARTS)',
+      subtitle:
+          'Lokalny model pamięci DSR (FSRS-6, offline, UTC) oraz pomiar czasu reakcji dla trybu Active Recall.',
+      icon: Icons.memory_rounded,
+      children: [
+        Text(
+          isMigrated
+              ? 'Status migracji: aktywna (v${settings.learningEngineMigrationVersion}).'
+              : 'Status migracji: oczekuje na inicjalizację czystego stanu FSRS.',
+          style: const TextStyle(
+            color: AppTheme.textMuted,
+            fontSize: 12.5,
+          ),
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            key: const ValueKey('settings_reset_fsrs_button'),
+            onPressed:
+                _isResettingFsrs ? null : _confirmAndResetLearningEngine,
+            icon: _isResettingFsrs
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppTheme.sakuraPrimary,
+                    ),
+                  )
+                : const Icon(Icons.restart_alt_rounded, size: 18),
+            label: const Text(
+              'Wyzeruj oceny i zainicjalizuj FSRS od nowa (zachowaj REPS)',
+            ),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppTheme.sakuraPrimary,
+              side: const BorderSide(color: AppTheme.sakuraPrimary),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            ),
+          ),
+        ),
+      ],
     );
   }
 

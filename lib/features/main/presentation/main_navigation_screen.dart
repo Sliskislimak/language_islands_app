@@ -8,10 +8,12 @@ import 'package:language_islands_app/features/accent_lab/presentation/screens/ac
 import 'package:language_islands_app/features/accent_lab/providers/accent_looper_controller.dart';
 import 'package:language_islands_app/features/ai_coach/presentation/screens/ai_coach_screen.dart';
 import 'package:language_islands_app/features/collections/presentation/collections_screen.dart';
+import 'package:language_islands_app/features/collections/providers/collections_controller.dart';
 import 'package:language_islands_app/features/collections/providers/language_settings_controller.dart';
 import 'package:language_islands_app/features/cyrillic/presentation/screens/cyrillic_screen.dart';
 import 'package:language_islands_app/features/hiragana/presentation/screens/hiragana_screen.dart';
 import 'package:language_islands_app/features/kanji/presentation/screens/kanji_screen.dart';
+import 'package:language_islands_app/features/metrics/providers/metrics_controller.dart';
 import 'package:language_islands_app/features/settings/providers/app_settings_controller.dart';
 
 enum MainTab {
@@ -41,6 +43,7 @@ class MainNavigationScreen extends ConsumerStatefulWidget {
 class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
   MainTab? _activeTab;
   bool _appliedInitialIndex = false;
+  bool _migrationCheckScheduled = false;
 
   @override
   void initState() {
@@ -48,6 +51,95 @@ class _MainNavigationScreenState extends ConsumerState<MainNavigationScreen> {
     _activeTab = widget.initialTab;
     if (widget.initialTab != null) {
       _appliedInitialIndex = true;
+    }
+    if (!_migrationCheckScheduled) {
+      _migrationCheckScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(_checkStartupLearningEngineMigration());
+      });
+    }
+  }
+
+  Future<void> _checkStartupLearningEngineMigration() async {
+    if (!mounted) return;
+    try {
+      final migrationService = ref.read(learningEngineMigrationServiceProvider);
+      final check = await migrationService.checkStartupMigration();
+      if (!mounted) return;
+
+      if (check.autoCompletedSilently) {
+        ref.invalidate(appSettingsProvider);
+        return;
+      }
+
+      if (!check.needsConfirmationDialog) return;
+
+      final confirmed = await showDialog<bool>(
+        context: context,
+        barrierDismissible: true,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: AppTheme.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: const BorderSide(color: AppTheme.surfaceBorder),
+          ),
+          title: const Text(
+            'Silnik Pamięci FSRS — inicjalizacja',
+            style: TextStyle(
+              color: AppTheme.textLight,
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          content: Text(
+            'Wykryto ${check.ratedSentencesCount} ocenionych zdań sprzed uruchomienia silnika pamięci FSRS.\n\n'
+            'Aby harmonogram powtórek i pomiar czasu reakcji (ARTS) startowały od czystego stanu, historyczne oceny gwiazdkowe (Shadowing i Recall) zostaną wyzerowane.\n\n'
+            'Wszystkie kolekcje, zdania, pliki audio, notatki, emoji oraz dotychczasowe liczniki REPS pozostaną bez zmian.',
+            style: const TextStyle(
+              color: AppTheme.textMuted,
+              fontSize: 13,
+              height: 1.45,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text(
+                'Później',
+                style: TextStyle(color: AppTheme.textMuted),
+              ),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: AppTheme.sakuraPrimary,
+                foregroundColor: AppTheme.bgDark,
+              ),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Wyzeruj oceny i uruchom FSRS'),
+            ),
+          ],
+        ),
+      );
+
+      if (confirmed == true && mounted) {
+        final result = await migrationService.executeCleanMigration();
+        ref.invalidate(collectionsControllerProvider);
+        ref.invalidate(appSettingsProvider);
+        ref.invalidate(metricsControllerProvider);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              backgroundColor: AppTheme.surfaceElevated,
+              content: Text(
+                'Zainicjalizowano FSRS (${result.resetRatingsCount} zdań wyzerowanych, REPS zachowane).',
+                style: const TextStyle(color: AppTheme.textLight),
+              ),
+            ),
+          );
+        }
+      }
+    } catch (_) {
+      // W izolowanych testach bez mocków dysku nie przerywamy startu UI.
     }
   }
 

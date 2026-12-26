@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fsrs/fsrs.dart' as fsrs;
+import 'package:language_islands_app/core/models/fsrs_card_record.dart';
 import 'package:language_islands_app/core/models/sentence.dart';
 import 'package:language_islands_app/core/models/session_telemetry.dart';
 import 'package:language_islands_app/core/providers/app_providers.dart';
@@ -41,11 +43,13 @@ class SentenceHistorySheet extends ConsumerStatefulWidget {
 
 class _SentenceHistorySheetState extends ConsumerState<SentenceHistorySheet> {
   late Future<List<RatingChangeEvent>> _eventsFuture;
+  FsrsCardRecord? _fsrsRecord;
 
   @override
   void initState() {
     super.initState();
     _eventsFuture = _loadEvents();
+    _loadFsrsRecord();
   }
 
   @override
@@ -54,6 +58,8 @@ class _SentenceHistorySheetState extends ConsumerState<SentenceHistorySheet> {
     if (oldWidget.sentence.id != widget.sentence.id ||
         oldWidget.collectionId != widget.collectionId) {
       _eventsFuture = _loadEvents();
+      _fsrsRecord = null;
+      _loadFsrsRecord();
     }
   }
 
@@ -64,6 +70,21 @@ class _SentenceHistorySheetState extends ConsumerState<SentenceHistorySheet> {
         );
   }
 
+  Future<void> _loadFsrsRecord() async {
+    try {
+      final record = await ref.read(fsrsStateRepositoryProvider).getRecord(
+            sentenceId: widget.sentence.id,
+            collectionId: widget.collectionId,
+          );
+      if (!mounted) return;
+      if (record != null) {
+        setState(() => _fsrsRecord = record);
+      }
+    } catch (_) {
+      // Brak lokalnego pliku lub izolowane środowisko testowe — pomijamy panel FSRS.
+    }
+  }
+
   static String formatLocalDateTime(DateTime dt) {
     final local = dt.toLocal();
     final y = local.year.toString().padLeft(4, '0');
@@ -72,6 +93,14 @@ class _SentenceHistorySheetState extends ConsumerState<SentenceHistorySheet> {
     final hh = local.hour.toString().padLeft(2, '0');
     final mm = local.minute.toString().padLeft(2, '0');
     return '$y-$m-$d $hh:$mm';
+  }
+
+  static String _formatFsrsState(fsrs.State state) {
+    return switch (state) {
+      fsrs.State.learning => 'Learning',
+      fsrs.State.review => 'Review',
+      fsrs.State.relearning => 'Relearning',
+    };
   }
 
   @override
@@ -146,10 +175,15 @@ class _SentenceHistorySheetState extends ConsumerState<SentenceHistorySheet> {
                     }
 
                     final events = snapshot.data ?? const <RatingChangeEvent>[];
+                    final fsrsRecord = _fsrsRecord;
                     final promotions =
                         events.where((e) => e.delta > 0).length;
                     final regressions =
                         events.where((e) => e.isRegression).length;
+                    final lastRecallRtMs = events
+                        .where((e) => e.revealLatencyMs != null)
+                        .map((e) => e.revealLatencyMs!)
+                        .firstOrNull;
 
                     return SingleChildScrollView(
                       child: Column(
@@ -270,6 +304,20 @@ class _SentenceHistorySheetState extends ConsumerState<SentenceHistorySheet> {
                               ),
                             ],
                           ),
+
+                          if (fsrsRecord != null) ...[
+                            const SizedBox(height: 14),
+                            _FsrsSummaryPanel(
+                              record: fsrsRecord,
+                              retrievability: ref
+                                  .read(fsrsReviewServiceProvider)
+                                  .getRetrievability(fsrsRecord.card),
+                              stateLabel:
+                                  _formatFsrsState(fsrsRecord.card.state),
+                              lastRevealLatencyMs: lastRecallRtMs,
+                            ),
+                          ],
+
                           const SizedBox(height: 16),
 
                           const Text(
@@ -313,6 +361,131 @@ class _SentenceHistorySheetState extends ConsumerState<SentenceHistorySheet> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _FsrsSummaryPanel extends StatelessWidget {
+  const _FsrsSummaryPanel({
+    required this.record,
+    required this.retrievability,
+    required this.stateLabel,
+    this.lastRevealLatencyMs,
+  });
+
+  final FsrsCardRecord record;
+  final double retrievability;
+  final String stateLabel;
+  final int? lastRevealLatencyMs;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasReview = record.card.lastReview != null;
+    final retentionText =
+        hasReview ? '${(retrievability * 100).round()}%' : '—';
+    final dueText = hasReview
+        ? _SentenceHistorySheetState.formatLocalDateTime(record.card.due)
+        : 'Nowa karta';
+
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: AppTheme.bgDark,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppTheme.surfaceBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'SILNIK PAMIĘCI (FSRS · SPEAKING)',
+            style: TextStyle(
+              color: AppTheme.textMuted,
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.6,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: _FsrsMetricCell(
+                  label: 'STAN',
+                  value: stateLabel,
+                  color: AppTheme.textLight,
+                ),
+              ),
+              Expanded(
+                child: _FsrsMetricCell(
+                  label: 'RETENCJA R',
+                  value: retentionText,
+                  color: hasReview ? AppTheme.greenMatcha : AppTheme.textMuted,
+                ),
+              ),
+              if (lastRevealLatencyMs != null)
+                Expanded(
+                  child: _FsrsMetricCell(
+                    label: 'OSTATNI RT',
+                    value: '$lastRevealLatencyMs ms',
+                    color: AppTheme.textLight,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Następna powtórka: $dueText',
+            style: const TextStyle(
+              color: AppTheme.textMuted,
+              fontSize: 11.5,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FsrsMetricCell extends StatelessWidget {
+  const _FsrsMetricCell({
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: AppTheme.textMuted,
+            fontSize: 9.5,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 0.4,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: color,
+            fontSize: 12.5,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -380,7 +553,7 @@ class _TimelineRow extends StatelessWidget {
     final delta = event.delta;
     final deltaText = delta > 0
         ? '+$delta'
-        : (event.isRegression ? '$delta · Regresja' : '0');
+        : (event.isRegression ? '$delta · Regresja' : '0 · Potwierdzenie');
     final deltaColor = delta > 0
         ? AppTheme.greenMatcha
         : (event.isRegression ? Colors.redAccent : AppTheme.textMuted);
@@ -451,6 +624,44 @@ class _TimelineRow extends StatelessWidget {
                   fontWeight: FontWeight.w600,
                 ),
               ),
+              if (event.revealLatencyMs != null)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: AppTheme.surface,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: AppTheme.surfaceBorder),
+                  ),
+                  child: Text(
+                    'RT: ${event.revealLatencyMs} ms',
+                    style: const TextStyle(
+                      color: AppTheme.textMuted,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              if (event.wasRtDegraded)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: AppTheme.yellowPrompt.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: AppTheme.yellowPrompt.withValues(alpha: 0.5),
+                    ),
+                  ),
+                  child: const Text(
+                    'RT → Good',
+                    style: TextStyle(
+                      color: AppTheme.yellowPrompt,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
               if (event.isMasteryLoss)
                 Container(
                   padding:

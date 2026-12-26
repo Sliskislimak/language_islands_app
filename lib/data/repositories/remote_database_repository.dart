@@ -331,7 +331,13 @@ class RemoteDatabaseRepository {
                 updatedSentencesTotal++;
               }
             } else {
-              mergedSentences.add(incomingSentence);
+              mergedSentences.add(
+                incomingSentence.copyWith(
+                  comprehensionScore: 0,
+                  speakingScore: 0,
+                  totalReps: 0,
+                ),
+              );
               newSentencesTotal++;
             }
           }
@@ -357,10 +363,20 @@ class RemoteDatabaseRepository {
           await collectionRepo.updateCollection(mergedCollection);
           collectionsUpdated++;
         } else {
-          // New collection imported from remote DB
+          // New collection imported from remote DB — strip remote stars/reps for clean local FSRS start
+          final cleanSentences = incoming.sentences
+              .map(
+                (s) => s.copyWith(
+                  comprehensionScore: 0,
+                  speakingScore: 0,
+                  totalReps: 0,
+                ),
+              )
+              .toList();
           final newCollection = incoming.copyWith(
             remoteSourceUrl: targetUrl,
             lastSyncedAt: DateTime.now(),
+            sentences: cleanSentences,
           );
           await collectionRepo.updateCollection(newCollection);
           newSentencesTotal += newCollection.sentences.length;
@@ -415,7 +431,13 @@ class RemoteDatabaseRepository {
                     mergedSentences.add(updated);
                     updatedSentencesTotal++;
                   } else {
-                    mergedSentences.add(incomingSentence);
+                    mergedSentences.add(
+                      incomingSentence.copyWith(
+                        comprehensionScore: 0,
+                        speakingScore: 0,
+                        totalReps: 0,
+                      ),
+                    );
                     newSentencesTotal++;
                   }
                 }
@@ -918,7 +940,13 @@ class RemoteDatabaseRepository {
             debugPrint('Error encoding translationAudioPath for ${s.id}: $e');
           }
         }
-        sentences.add(updated);
+        sentences.add(
+          updated.copyWith(
+            comprehensionScore: 0,
+            speakingScore: 0,
+            totalReps: 0,
+          ),
+        );
       }
       prepared.add(col.copyWith(sentences: sentences));
     }

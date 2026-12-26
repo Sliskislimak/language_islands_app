@@ -441,7 +441,10 @@ class _LandscapeExerciseViewState extends ConsumerState<LandscapeExerciseView> {
       );
     }
 
-    final sentences = session.visibleSentences;
+    final isRecallQueue = session.mode == PracticeMode.recall;
+    final sentences = isRecallQueue
+        ? session.focusQueueSentences
+        : session.visibleSentences;
     if (sentences.isEmpty) {
       return Scaffold(
         backgroundColor: AppTheme.bgDark,
@@ -477,9 +480,13 @@ class _LandscapeExerciseViewState extends ConsumerState<LandscapeExerciseView> {
       );
     }
 
-    final currentId = session.activeSentenceId;
-    final foundIndex = sentences.indexWhere((s) => s.id == currentId);
-    final safeIndex = foundIndex >= 0 ? foundIndex : 0;
+    final safeIndex = isRecallQueue
+        ? session.activeQueueIndex.clamp(0, sentences.length - 1)
+        : () {
+            final currentId = session.activeSentenceId;
+            final foundIndex = sentences.indexWhere((s) => s.id == currentId);
+            return foundIndex >= 0 ? foundIndex : 0;
+          }();
     final sentence = sentences[safeIndex];
     final isRevealed = session.revealedSentenceIds.contains(sentence.id);
     final mode = session.mode;

@@ -11,6 +11,9 @@ class RatingChangeEvent {
     required this.previousStars,
     required this.newStars,
     this.languageCode,
+    this.revealLatencyMs,
+    this.wasRtDegraded = false,
+    this.fsrsEffectiveRating,
   });
 
   final DateTime timestamp;
@@ -24,9 +27,23 @@ class RatingChangeEvent {
   final int newStars;
   final String? languageCode;
 
+  /// Czas reakcji w milisekundach od wyświetlenia bodźca do ręcznego odsłonięcia
+  /// odpowiedzi w trybie Active Recall (`null` przy auto-reveal lub pauzie w tle).
+  final int? revealLatencyMs;
+
+  /// Czy ocena `5★` została cicho zdegradowana w silniku FSRS z `Easy` do `Good`
+  /// z powodu przekroczenia progu czasu reakcji ARTS.
+  final bool wasRtDegraded;
+
+  /// Efektywna ocena przekazana do FSRS (`'again'`, `'hard'`, `'good'`, `'easy'`),
+  /// wyłącznie dla trybu `'recall'`.
+  final String? fsrsEffectiveRating;
+
   int get delta => newStars - previousStars;
 
   bool get isRegression => newStars < previousStars;
+
+  bool get isPromotion => newStars > previousStars;
 
   /// Utrata opanowania (5★ → 1..3★ lub 0★).
   bool get isMasteryLoss => previousStars == 5 && newStars < 4;
@@ -40,6 +57,11 @@ class RatingChangeEvent {
     int? previousStars,
     int? newStars,
     String? languageCode,
+    int? revealLatencyMs,
+    bool clearRevealLatencyMs = false,
+    bool? wasRtDegraded,
+    String? fsrsEffectiveRating,
+    bool clearFsrsEffectiveRating = false,
   }) {
     return RatingChangeEvent(
       timestamp: timestamp ?? this.timestamp,
@@ -50,11 +72,19 @@ class RatingChangeEvent {
       previousStars: previousStars ?? this.previousStars,
       newStars: newStars ?? this.newStars,
       languageCode: languageCode ?? this.languageCode,
+      revealLatencyMs: clearRevealLatencyMs
+          ? null
+          : (revealLatencyMs ?? this.revealLatencyMs),
+      wasRtDegraded: wasRtDegraded ?? this.wasRtDegraded,
+      fsrsEffectiveRating: clearFsrsEffectiveRating
+          ? null
+          : (fsrsEffectiveRating ?? this.fsrsEffectiveRating),
     );
   }
 
   Map<String, dynamic> toMap() {
     final normalizedLang = languageCode?.trim().toLowerCase();
+    final normalizedFsrsRating = fsrsEffectiveRating?.trim().toLowerCase();
     return <String, dynamic>{
       'timestamp': timestamp.toUtc().toIso8601String(),
       'collectionId': collectionId,
@@ -67,6 +97,10 @@ class RatingChangeEvent {
       'isRegression': isRegression,
       if (normalizedLang != null && normalizedLang.isNotEmpty)
         'languageCode': normalizedLang,
+      if (revealLatencyMs != null) 'revealLatencyMs': revealLatencyMs,
+      if (wasRtDegraded) 'wasRtDegraded': true,
+      if (normalizedFsrsRating != null && normalizedFsrsRating.isNotEmpty)
+        'fsrsEffectiveRating': normalizedFsrsRating,
     };
   }
 
@@ -74,6 +108,15 @@ class RatingChangeEvent {
     final prev = _asInt(map['previousStars']).clamp(0, 5);
     final next = _asInt(map['newStars']).clamp(0, 5);
     final rawLang = _asNullableString(map['languageCode'])?.toLowerCase();
+    final rawLatency = map['revealLatencyMs'];
+    final parsedLatency = rawLatency == null
+        ? null
+        : _asInt(rawLatency, fallback: -1);
+    final validLatency =
+        (parsedLatency != null && parsedLatency >= 0) ? parsedLatency : null;
+    final rawFsrs =
+        _asNullableString(map['fsrsEffectiveRating'])?.toLowerCase();
+
     return RatingChangeEvent(
       timestamp: _asDateTime(map['timestamp']) ?? DateTime.now().toUtc(),
       collectionId: _asString(map['collectionId']),
@@ -83,6 +126,9 @@ class RatingChangeEvent {
       previousStars: prev,
       newStars: next,
       languageCode: rawLang,
+      revealLatencyMs: validLatency,
+      wasRtDegraded: map['wasRtDegraded'] == true,
+      fsrsEffectiveRating: rawFsrs,
     );
   }
 

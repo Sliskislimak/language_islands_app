@@ -50,6 +50,37 @@ class RatingHistoryRepository {
     });
   }
 
+  /// Zastępuje poprzednie zdarzenie z tej samej prezentacji karty (np. korekta
+  /// pomyłkowego kliknięcia gwiazdki przed przejściem dalej) lub dopisuje nowe,
+  /// jeśli poprzednie nie zostało znalezione.
+  Future<void> replaceOrRecordEvent({
+    required RatingChangeEvent event,
+    DateTime? previousEventTimestamp,
+  }) {
+    if (previousEventTimestamp == null) {
+      return recordEvent(event);
+    }
+    final targetTs = previousEventTimestamp.toUtc();
+    return _enqueue(() async {
+      final list = List<RatingChangeEvent>.from(await _loadUnlocked());
+      final idx = list.indexWhere(
+        (e) =>
+            e.sentenceId == event.sentenceId &&
+            e.collectionId == event.collectionId &&
+            e.mode == event.mode &&
+            e.timestamp.toUtc().isAtSameMomentAs(targetTs),
+      );
+      if (idx >= 0) {
+        list[idx] = event;
+      } else {
+        list.add(event);
+      }
+      list.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+      await _writeUnlocked(list);
+      _cache = list;
+    });
+  }
+
   Future<List<RatingChangeEvent>> getEventsForSentence(
     String sentenceId, {
     String? collectionId,

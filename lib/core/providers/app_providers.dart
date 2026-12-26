@@ -1,13 +1,17 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:language_islands_app/core/config/learning_engine_config.dart';
 import 'package:language_islands_app/core/services/ai_coach/ai_coach_service.dart';
 import 'package:language_islands_app/core/services/audio_playback_service.dart';
 import 'package:language_islands_app/core/services/azure_tts_service.dart';
+import 'package:language_islands_app/core/services/learning_engine/fsrs_review_service.dart';
+import 'package:language_islands_app/core/services/learning_engine/learning_engine_migration_service.dart';
 import 'package:language_islands_app/core/services/oracle/oracle_island_service.dart';
 import 'package:language_islands_app/core/services/pip_service.dart';
 import 'package:language_islands_app/data/repositories/accent_idol_repository.dart';
 import 'package:language_islands_app/data/repositories/ai_report_repository.dart';
 import 'package:language_islands_app/data/repositories/app_settings_repository.dart';
 import 'package:language_islands_app/data/repositories/collection_repository.dart';
+import 'package:language_islands_app/data/repositories/fsrs_state_repository.dart';
 import 'package:language_islands_app/data/repositories/kanji_repository.dart';
 import 'package:language_islands_app/data/repositories/language_settings_repository.dart';
 import 'package:language_islands_app/data/repositories/rating_history_repository.dart';
@@ -15,6 +19,28 @@ import 'package:language_islands_app/data/repositories/remote_database_repositor
 import 'package:language_islands_app/data/repositories/schedule_repository.dart';
 import 'package:language_islands_app/data/repositories/session_log_repository.dart';
 import 'package:language_islands_app/data/repositories/user_metrics_repository.dart';
+
+final learningEngineConfigProvider = Provider<LearningEngineConfig>((ref) {
+  return const LearningEngineConfig();
+});
+
+final fsrsStateRepositoryProvider = Provider<FsrsStateRepository>((ref) {
+  return FsrsStateRepository();
+});
+
+final fsrsReviewServiceProvider = Provider<FsrsReviewService>((ref) {
+  final config = ref.watch(learningEngineConfigProvider);
+  return FsrsReviewService(config: config);
+});
+
+final learningEngineMigrationServiceProvider =
+    Provider<LearningEngineMigrationService>((ref) {
+  return LearningEngineMigrationService(
+    settingsRepository: ref.read(appSettingsRepositoryProvider),
+    collectionRepository: ref.read(collectionRepositoryProvider),
+    fsrsStateRepository: ref.read(fsrsStateRepositoryProvider),
+  );
+});
 
 final remoteDatabaseRepositoryProvider = Provider<RemoteDatabaseRepository>((ref) {
   final repo = RemoteDatabaseRepository();

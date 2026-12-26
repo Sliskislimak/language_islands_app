@@ -50,6 +50,9 @@ class PracticeSessionState {
     this.isFocusedSession = false,
     this.focusSentenceIds = const [],
     this.sentenceOwnerCollectionIds = const {},
+    this.focusQueueSentenceIds = const [],
+    this.activeQueueIndex = 0,
+    this.reinforcementCountBySentenceId = const {},
   });
 
   final SentenceCollection collection;
@@ -68,6 +71,16 @@ class PracticeSessionState {
 
   /// Mapa `sentenceId -> ownerCollectionId` chroniąca oryginalne kolekcje przy sesji celowanej/przekrojowej.
   final Map<String, String> sentenceOwnerCollectionIds;
+
+  /// Efemeryczna kolejka ID zdań dla `FocusMode` / `Recall` (obsługuje `Enforced Delay`
+  /// bez duplikowania zdań w pliku kolekcji).
+  final List<String> focusQueueSentenceIds;
+
+  /// Aktualny indeks kursora w [focusQueueSentenceIds].
+  final int activeQueueIndex;
+
+  /// Licznik ponownych wstawień `Enforced Delay` per `sentenceId` w bieżącej sesji.
+  final Map<String, int> reinforcementCountBySentenceId;
 
   String ownerCollectionIdFor(String sentenceId) =>
       sentenceOwnerCollectionIds[sentenceId] ?? collection.id;
@@ -138,6 +151,24 @@ class PracticeSessionState {
         .toList();
   }
 
+  /// Lista zdań rozwinięta wg kolejki [focusQueueSentenceIds] (z uwzględnieniem
+  /// aktywnego filtra słabych zdań oraz powrotów `Enforced Delay`).
+  List<Sentence> get focusQueueSentences {
+    final visible = visibleSentences;
+    if (visible.isEmpty) return const [];
+    if (focusQueueSentenceIds.isEmpty) return visible;
+
+    final byId = <String, Sentence>{for (final s in visible) s.id: s};
+    final resolved = <Sentence>[];
+    for (final id in focusQueueSentenceIds) {
+      final match = byId[id];
+      if (match != null) {
+        resolved.add(match);
+      }
+    }
+    return resolved.isEmpty ? visible : resolved;
+  }
+
   PracticeSessionState copyWith({
     SentenceCollection? collection,
     PracticeMode? mode,
@@ -172,6 +203,9 @@ class PracticeSessionState {
     bool? isFocusedSession,
     List<String>? focusSentenceIds,
     Map<String, String>? sentenceOwnerCollectionIds,
+    List<String>? focusQueueSentenceIds,
+    int? activeQueueIndex,
+    Map<String, int>? reinforcementCountBySentenceId,
   }) {
     return PracticeSessionState(
       collection: collection ?? this.collection,
@@ -214,6 +248,11 @@ class PracticeSessionState {
       focusSentenceIds: focusSentenceIds ?? this.focusSentenceIds,
       sentenceOwnerCollectionIds:
           sentenceOwnerCollectionIds ?? this.sentenceOwnerCollectionIds,
+      focusQueueSentenceIds:
+          focusQueueSentenceIds ?? this.focusQueueSentenceIds,
+      activeQueueIndex: activeQueueIndex ?? this.activeQueueIndex,
+      reinforcementCountBySentenceId:
+          reinforcementCountBySentenceId ?? this.reinforcementCountBySentenceId,
     );
   }
 }

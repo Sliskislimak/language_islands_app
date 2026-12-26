@@ -258,6 +258,49 @@ class CollectionRepository {
     });
   }
 
+  /// Atomowo zeruje `comprehensionScore = 0` oraz `speakingScore = 0` we wszystkich
+  /// kolekcjach, zachowując w 100% `totalReps`, ścieżki audio, Base64, notatki i emoji.
+  /// Zwraca liczbę zdań, które miały niezerowe oceny przed resetem.
+  Future<int> resetAllRatingsPreservingReps() {
+    return _enqueue(() async {
+      final all = await _loadAllUnlocked();
+      if (all.isEmpty) return 0;
+
+      var resetCount = 0;
+      final updatedAll = <SentenceCollection>[];
+
+      for (final collection in all) {
+        var collectionChanged = false;
+        final nextSentences = <Sentence>[];
+        for (final s in collection.sentences) {
+          if (s.comprehensionScore != 0 || s.speakingScore != 0) {
+            resetCount++;
+            collectionChanged = true;
+            nextSentences.add(
+              s.copyWith(
+                comprehensionScore: 0,
+                speakingScore: 0,
+              ),
+            );
+          } else {
+            nextSentences.add(s);
+          }
+        }
+
+        if (collectionChanged) {
+          final updatedCol = collection.copyWith(sentences: nextSentences);
+          await _writeCollection(updatedCol);
+          updatedAll.add(updatedCol);
+        } else {
+          updatedAll.add(collection);
+        }
+      }
+
+      _cache = updatedAll;
+      return resetCount;
+    });
+  }
+
   Future<void> deleteCollection(String id) {
     return _enqueue(() => _deleteCollectionUnlocked(id));
   }

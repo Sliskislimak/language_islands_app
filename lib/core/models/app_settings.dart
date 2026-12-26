@@ -7,6 +7,8 @@ class AppSettings {
     this.enableAccentLab = true,
     this.enableOracleSync = true,
     this.enableAiCoach = false,
+    this.enableDailyPlan = false,
+    this.learningEngineMigrationVersion = 0,
     this.oracleServerUrl = '',
     this.targetVoiceProfilesByLanguage = const {},
     this.translationVoiceProfile = TtsVoiceProfile.defaultTranslation,
@@ -15,6 +17,8 @@ class AppSettings {
   final bool enableAccentLab;
   final bool enableOracleSync;
   final bool enableAiCoach;
+  final bool enableDailyPlan;
+  final int learningEngineMigrationVersion;
   final String oracleServerUrl;
   final Map<String, TtsVoiceProfile> targetVoiceProfilesByLanguage;
   final TtsVoiceProfile translationVoiceProfile;
@@ -32,6 +36,8 @@ class AppSettings {
     bool? enableAccentLab,
     bool? enableOracleSync,
     bool? enableAiCoach,
+    bool? enableDailyPlan,
+    int? learningEngineMigrationVersion,
     String? oracleServerUrl,
     Map<String, TtsVoiceProfile>? targetVoiceProfilesByLanguage,
     TtsVoiceProfile? translationVoiceProfile,
@@ -40,6 +46,9 @@ class AppSettings {
       enableAccentLab: enableAccentLab ?? this.enableAccentLab,
       enableOracleSync: enableOracleSync ?? this.enableOracleSync,
       enableAiCoach: enableAiCoach ?? this.enableAiCoach,
+      enableDailyPlan: enableDailyPlan ?? this.enableDailyPlan,
+      learningEngineMigrationVersion:
+          learningEngineMigrationVersion ?? this.learningEngineMigrationVersion,
       oracleServerUrl: oracleServerUrl ?? this.oracleServerUrl,
       targetVoiceProfilesByLanguage:
           targetVoiceProfilesByLanguage ?? this.targetVoiceProfilesByLanguage,
@@ -65,6 +74,8 @@ class AppSettings {
       'enableAccentLab': enableAccentLab,
       'enableOracleSync': enableOracleSync,
       'enableAiCoach': enableAiCoach,
+      'enableDailyPlan': enableDailyPlan,
+      'learningEngineMigrationVersion': learningEngineMigrationVersion,
       'oracleServerUrl': oracleServerUrl.trim(),
       'targetVoiceProfilesByLanguage': {
         for (final entry in targetVoiceProfilesByLanguage.entries)
@@ -98,6 +109,11 @@ class AppSettings {
           TtsVoiceProfile.fromMap(Map<String, dynamic>.from(rawTrans));
     }
 
+    final rawMigrationVer = map['learningEngineMigrationVersion'];
+    final migrationVer = rawMigrationVer is int
+        ? rawMigrationVer
+        : (rawMigrationVer is num ? rawMigrationVer.toInt() : 0);
+
     return AppSettings(
       enableAccentLab:
           map['enableAccentLab'] is bool ? map['enableAccentLab'] as bool : true,
@@ -106,6 +122,10 @@ class AppSettings {
           : true,
       enableAiCoach:
           map['enableAiCoach'] is bool ? map['enableAiCoach'] as bool : false,
+      enableDailyPlan: map['enableDailyPlan'] is bool
+          ? map['enableDailyPlan'] as bool
+          : false,
+      learningEngineMigrationVersion: migrationVer < 0 ? 0 : migrationVer,
       oracleServerUrl: (map['oracleServerUrl'] as String? ?? '').trim(),
       targetVoiceProfilesByLanguage: profiles,
       translationVoiceProfile: translationProfile,

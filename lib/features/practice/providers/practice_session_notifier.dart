@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:language_islands_app/core/models/app_language.dart';
 import 'package:language_islands_app/core/models/app_settings.dart';
+import 'package:language_islands_app/core/models/fsrs_card_record.dart';
 import 'package:language_islands_app/core/models/local_api_keys.dart';
 import 'package:language_islands_app/core/models/practice_mode.dart';
 import 'package:language_islands_app/core/models/sentence.dart';
@@ -16,7 +18,9 @@ import 'package:language_islands_app/core/services/audio_path_resolver.dart';
 import 'package:language_islands_app/core/services/audio_playback_service.dart';
 import 'package:language_islands_app/core/services/audio_recording_service.dart';
 import 'package:language_islands_app/core/services/audio_session_bootstrap.dart';
+import 'package:language_islands_app/core/services/learning_engine/fsrs_review_service.dart';
 import 'package:language_islands_app/core/services/pip_service.dart';
+import 'package:language_islands_app/data/repositories/fsrs_state_repository.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:language_islands_app/features/accent_lab/providers/accent_looper_controller.dart';
 import 'package:language_islands_app/features/collections/providers/collections_controller.dart';
@@ -27,6 +31,38 @@ import 'package:language_islands_app/features/practice/providers/practice_sessio
 import 'package:language_islands_app/features/practice/recall_thinking_duration.dart';
 import 'package:language_islands_app/features/practice/session_preset.dart';
 
+/// Migawka stanu sprzed pierwszej oceny danej prezentacji karty (chroni przed
+/// podwójnym naliczeniem review FSRS i powieleniem `Enforced Delay` przy korekcie
+/// pomyłkowego kliknięcia gwiazdki na tej samej karcie).
+class _PresentationRatingSnapshot {
+  _PresentationRatingSnapshot({
+    required this.presentationToken,
+    required this.sentenceId,
+    required this.ownerCollectionId,
+    required this.mode,
+    required this.initialStars,
+    required this.initialFsrsRecord,
+    required this.allocatedCardId,
+    required this.capturedRevealLatencyMs,
+    required this.preRateFocusQueue,
+    required this.preRateActiveQueueIndex,
+    required this.preRateReinforcementCounts,
+  });
+
+  final int presentationToken;
+  final String sentenceId;
+  final String ownerCollectionId;
+  final PracticeMode mode;
+  final int initialStars;
+  final FsrsCardRecord? initialFsrsRecord;
+  final int allocatedCardId;
+  final int? capturedRevealLatencyMs;
+  final List<String> preRateFocusQueue;
+  final int preRateActiveQueueIndex;
+  final Map<String, int> preRateReinforcementCounts;
+  DateTime? lastRecordedEventTimestamp;
+}
+
 final practiceSessionProvider =
     NotifierProvider<PracticeSessionNotifier, PracticeSessionState?>(
       PracticeSessionNotifier.new,
@@ -36,6 +72,7 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
   int _loopToken = 0;
   bool _isLoopRunning = false;
   String? _manualSkipToSentenceId;
+  int? _manualSkipToQueueIndex;
   late AudioPlaybackService _playback;
 
   // Bufor telemetrii bieżącej sesji
@@ -46,6 +83,110 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
   final Set<String> _sessionPracticedIds = {};
   int _sessionRepsExecuted = 0;
   bool _sessionFinalized = false;
+
+  // Pomiar czasu reakcji ARTS (`revealLatencyMs`) oraz migawka bieżącej prezentacji
+  DateTime Function()? _clockOverride;
+  final Stopwatch _rtStopwatch = Stopwatch();
+  String? _rtTrackedSentenceId;
+  DateTime? _rtStimulusStartedAtUtc;
+  bool _rtInvalidated = false;
+  bool _rtAutoRevealed = false;
+  int? _capturedRevealLatencyMs;
+  String? _capturedRevealLatencySentenceId;
+  int _presentationToken = 0;
+  _PresentationRatingSnapshot? _presentationSnapshot;
+  final Map<String, FsrsCardRecord> _inMemoryFsrsFallback = {};
+
+  /// Pozwala w testach jednostkowych wstrzyknąć deterministyczny zegar UTC
+  /// (do weryfikacji dokładnych progów `revealLatencyMs` i znaczników FSRS).
+  @visibleForTesting
+  void debugSetClock(DateTime Function()? clock) {
+    _clockOverride = clock;
+  }
+
+  DateTime _nowUtc() =>
+      (_clockOverride != null ? _clockOverride!() : DateTime.now()).toUtc();
+
+  void _resetStimulusTracking() {
+    _rtStopwatch
+      ..stop()
+      ..reset();
+    _rtTrackedSentenceId = null;
+    _rtStimulusStartedAtUtc = null;
+    _rtInvalidated = false;
+    _rtAutoRevealed = false;
+    _capturedRevealLatencyMs = null;
+    _capturedRevealLatencySentenceId = null;
+    _presentationToken++;
+    _presentationSnapshot = null;
+  }
+
+  void _startStimulusTimer(String? sentenceId) {
+    _resetStimulusTracking();
+    final current = state;
+    if (current == null ||
+        sentenceId == null ||
+        current.mode != PracticeMode.recall ||
+        current.revealedSentenceIds.contains(sentenceId)) {
+      return;
+    }
+    _rtTrackedSentenceId = sentenceId;
+    _rtStimulusStartedAtUtc = _nowUtc();
+    _rtStopwatch.start();
+  }
+
+  void _captureManualRevealLatency(String sentenceId) {
+    final current = state;
+    if (current == null || current.mode != PracticeMode.recall) return;
+
+    if (_rtTrackedSentenceId == sentenceId &&
+        !_rtInvalidated &&
+        !_rtAutoRevealed) {
+      if (_capturedRevealLatencySentenceId == sentenceId &&
+          _capturedRevealLatencyMs != null) {
+        return;
+      }
+      final elapsed = (_clockOverride != null && _rtStimulusStartedAtUtc != null)
+          ? _nowUtc().difference(_rtStimulusStartedAtUtc!).inMilliseconds
+          : _rtStopwatch.elapsedMilliseconds;
+      _rtStopwatch.stop();
+      _capturedRevealLatencyMs = elapsed < 0 ? 0 : elapsed;
+      _capturedRevealLatencySentenceId = sentenceId;
+    } else if (_rtTrackedSentenceId != sentenceId) {
+      _capturedRevealLatencyMs = null;
+      _capturedRevealLatencySentenceId = null;
+    }
+  }
+
+  void _markAutoRevealed(String sentenceId) {
+    _rtStopwatch.stop();
+    if (_rtTrackedSentenceId == sentenceId) {
+      _rtAutoRevealed = true;
+      _capturedRevealLatencyMs = null;
+      _capturedRevealLatencySentenceId = null;
+    }
+  }
+
+  /// Unieważnia bieżący pomiar czasu reakcji po przejściu aplikacji w tło
+  /// (`AppLifecycleState.paused` / `inactive` / `hidden`), aby powrót po przerwie
+  /// nie fałszował `revealLatencyMs`.
+  void invalidateCurrentRtTimer() {
+    _rtStopwatch.stop();
+    _rtInvalidated = true;
+    final trackedId = _rtTrackedSentenceId;
+    final alreadyRevealed = trackedId != null &&
+        (state?.revealedSentenceIds.contains(trackedId) ?? false);
+    if (!alreadyRevealed) {
+      _capturedRevealLatencyMs = null;
+      _capturedRevealLatencySentenceId = null;
+    }
+  }
+
+  void handleAppLifecycleStateChanged(AppLifecycleState lifecycleState) {
+    if (lifecycleState != AppLifecycleState.resumed) {
+      invalidateCurrentRtTimer();
+    }
+  }
 
   @override
   PracticeSessionState? build() {
@@ -66,6 +207,8 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
 
   void _disposePlayback() {
     _manualSkipToSentenceId = null;
+    _manualSkipToQueueIndex = null;
+    _rtStopwatch.stop();
     _loopToken++;
     _isLoopRunning = false;
     _playback.stop();
@@ -130,7 +273,7 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
 
     // Reset bufora telemetrii sesji.
     _sessionId = 'sess_${DateTime.now().microsecondsSinceEpoch}';
-    _sessionStartedAt = DateTime.now().toUtc();
+    _sessionStartedAt = _nowUtc();
     _sessionRatingEvents.clear();
     _sessionModesUsed
       ..clear()
@@ -138,11 +281,16 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     _sessionPracticedIds.clear();
     _sessionRepsExecuted = 0;
     _sessionFinalized = false;
+    _inMemoryFsrsFallback.clear();
+
+    final initialQueue =
+        effectiveCollection.sentences.map((s) => s.id).toList();
+    final firstId = effectiveCollection.sentences.firstOrNull?.id;
 
     state = PracticeSessionState(
       collection: effectiveCollection,
       mode: initialMode,
-      activeSentenceId: effectiveCollection.sentences.firstOrNull?.id,
+      activeSentenceId: firstId,
       targetLanguage: initialTargetLang,
       translationLanguage: initialTransLang,
       repsPerSentence: initialReps,
@@ -153,14 +301,18 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
       isFocusedSession: isFocused,
       focusSentenceIds: appliedFocusIds,
       sentenceOwnerCollectionIds: sentenceOwnerCollectionIds ?? const {},
+      focusQueueSentenceIds: initialQueue,
+      activeQueueIndex: 0,
+      reinforcementCountBySentenceId: const {},
     );
+    _startStimulusTimer(firstId);
   }
 
   /// Czy bieżąca sesja kwalifikuje się do zapisania w `logs/session_logs.json`.
   bool get qualifiesForSessionLog {
     final startedAt = _sessionStartedAt;
     if (startedAt == null || state == null) return false;
-    final elapsedSec = DateTime.now().toUtc().difference(startedAt).inSeconds;
+    final elapsedSec = _nowUtc().difference(startedAt).inSeconds;
     return elapsedSec >= 60 ||
         _sessionRatingEvents.isNotEmpty ||
         _sessionRepsExecuted >= 3;
@@ -179,7 +331,7 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
       return null;
     }
 
-    final endedAt = DateTime.now().toUtc();
+    final endedAt = _nowUtc();
     final rawDuration = endedAt.difference(startedAt).inSeconds;
     final durationSeconds = rawDuration < 0 ? 0 : rawDuration;
 
@@ -237,6 +389,7 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
 
   void endSession() {
     pauseContinuousPlayback();
+    _resetStimulusTracking();
     unawaited(_pip.stop());
     state = null;
   }
@@ -248,11 +401,27 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
       pauseContinuousPlayback();
     }
     _sessionModesUsed.add(_modeKey(mode));
-    state = current.copyWith(
+
+    final tempState = current.copyWith(
       mode: mode,
       revealedSentenceIds: {},
       clearAudioError: true,
+      reinforcementCountBySentenceId: const {},
     );
+    final visible = tempState.visibleSentences;
+    final nextQueue = visible.map((s) => s.id).toList();
+    final idx = visible.indexWhere((s) => s.id == current.activeSentenceId);
+    final safeIdx = idx >= 0 ? idx : 0;
+    final nextActiveId =
+        visible.isEmpty ? null : visible[safeIdx].id;
+
+    state = tempState.copyWith(
+      focusQueueSentenceIds: nextQueue,
+      activeQueueIndex: safeIdx,
+      activeSentenceId: nextActiveId,
+      clearActiveSentenceId: nextActiveId == null,
+    );
+    _startStimulusTimer(nextActiveId);
   }
 
   void toggleReveal(String sentenceId) {
@@ -262,6 +431,7 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     if (next.contains(sentenceId)) {
       next.remove(sentenceId);
     } else {
+      _captureManualRevealLatency(sentenceId);
       next.add(sentenceId);
     }
     state = current.copyWith(revealedSentenceIds: next);
@@ -349,13 +519,202 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     state = current.copyWith(clearAudioError: true);
   }
 
+  Future<FsrsCardRecord?> _loadFsrsRecordSafe({
+    required String ownerCollectionId,
+    required String sentenceId,
+  }) async {
+    final key = FsrsCardRecord.buildCompositeKey(ownerCollectionId, sentenceId);
+    try {
+      final loaded = await ref.read(fsrsStateRepositoryProvider).getRecord(
+            sentenceId: sentenceId,
+            collectionId: ownerCollectionId,
+          );
+      if (loaded != null) {
+        _inMemoryFsrsFallback[key] = loaded;
+      }
+      return loaded ?? _inMemoryFsrsFallback[key];
+    } catch (_) {
+      return _inMemoryFsrsFallback[key];
+    }
+  }
+
+  Future<int> _allocateFsrsCardIdSafe({
+    required String ownerCollectionId,
+    required String sentenceId,
+  }) async {
+    final key = FsrsCardRecord.buildCompositeKey(ownerCollectionId, sentenceId);
+    try {
+      return await ref.read(fsrsStateRepositoryProvider).allocateCardId(
+            collectionId: ownerCollectionId,
+            sentenceId: sentenceId,
+          );
+    } catch (_) {
+      return FsrsStateRepository.resolveCollisionFreeCardId(
+        compositeKey: key,
+        existingCards: _inMemoryFsrsFallback,
+      );
+    }
+  }
+
+  Future<void> _saveFsrsRecordSafe(FsrsCardRecord record) async {
+    _inMemoryFsrsFallback[record.compositeKey] = record;
+    try {
+      final saved =
+          await ref.read(fsrsStateRepositoryProvider).upsertRecord(record);
+      _inMemoryFsrsFallback[saved.compositeKey] = saved;
+    } catch (_) {
+      // Błąd dyskowy (np. w izolowanym teście bez path_provider) nie blokuje sesji.
+    }
+  }
+
+  ({
+    List<String> queue,
+    int activeIndex,
+    Map<String, int> reinforcementCounts,
+  }) _computeEnforcedDelayQueue({
+    required List<String> baseQueue,
+    required int baseActiveIndex,
+    required Map<String, int> baseReinforcementCounts,
+    required List<Sentence> nextVisibleSentences,
+    required String ratedSentenceId,
+    required PracticeMode mode,
+    required int stars,
+  }) {
+    final visibleIds = <String>{for (final s in nextVisibleSentences) s.id};
+    final effectiveBase = baseQueue.isNotEmpty
+        ? List<String>.from(baseQueue)
+        : nextVisibleSentences.map((s) => s.id).toList();
+
+    final reconciled = <String>[];
+    var adjustedIndex = baseActiveIndex;
+    for (var i = 0; i < effectiveBase.length; i++) {
+      final id = effectiveBase[i];
+      if (visibleIds.contains(id)) {
+        reconciled.add(id);
+      } else if (i < baseActiveIndex && adjustedIndex > 0) {
+        adjustedIndex--;
+      }
+    }
+
+    if (reconciled.isEmpty) {
+      return (
+        queue: const <String>[],
+        activeIndex: 0,
+        reinforcementCounts: Map<String, int>.from(baseReinforcementCounts),
+      );
+    }
+
+    final safeIdx = adjustedIndex.clamp(0, reconciled.length - 1);
+    final counts = Map<String, int>.from(baseReinforcementCounts);
+
+    // Enforced Delay: tylko dla Active Recall przy słabej ocenie 1–2★ (Again).
+    if (mode == PracticeMode.recall && stars >= 1 && stars <= 2) {
+      final config = ref.read(learningEngineConfigProvider);
+      final currentCount = counts[ratedSentenceId] ?? 0;
+      if (currentCount < config.maxEnforcedDelayReinforcements &&
+          visibleIds.contains(ratedSentenceId)) {
+        // Wyznacz pozycję bieżącego wystąpienia ocenianego zdania (preferuj kursor safeIdx).
+        var anchorIdx = safeIdx;
+        if (reconciled[anchorIdx] != ratedSentenceId) {
+          final foundAfter = reconciled.indexOf(ratedSentenceId, safeIdx);
+          final foundAny = foundAfter >= 0
+              ? foundAfter
+              : reconciled.indexOf(ratedSentenceId);
+          if (foundAny >= 0) {
+            anchorIdx = foundAny;
+          }
+        }
+
+        final tailStart = (anchorIdx + 1).clamp(0, reconciled.length);
+        final alreadyPendingInTail =
+            reconciled.sublist(tailStart).contains(ratedSentenceId);
+
+        if (!alreadyPendingInTail) {
+          final remainingAfterCurrent =
+              math.max(0, reconciled.length - 1 - anchorIdx);
+          final effectiveDelay = math.min(
+            config.enforcedDelayCards,
+            remainingAfterCurrent,
+          );
+          final insertIndex =
+              (anchorIdx + 1 + effectiveDelay).clamp(0, reconciled.length);
+          reconciled.insert(insertIndex, ratedSentenceId);
+          counts[ratedSentenceId] = currentCount + 1;
+        }
+      }
+    }
+
+    return (
+      queue: reconciled,
+      activeIndex: safeIdx,
+      reinforcementCounts: counts,
+    );
+  }
+
   Future<void> rateSentence(Sentence sentence, int stars) async {
     final current = state;
     if (current == null) return;
 
     final clamped = stars.clamp(0, 5);
-    final previousStars = current.scoreForActiveMode(sentence);
     final ownerCollectionId = current.ownerCollectionIdFor(sentence.id);
+
+    // Jeśli użytkownik w trybie ręcznym Recall ocenił kartę bez wcześniejszego kliknięcia Reveal,
+    // zatrzymaj stoper czasu reakcji w momencie kliknięcia gwiazdki.
+    if (current.mode == PracticeMode.recall &&
+        !current.isPlayingContinuous &&
+        !current.revealedSentenceIds.contains(sentence.id) &&
+        _rtTrackedSentenceId == sentence.id) {
+      _captureManualRevealLatency(sentence.id);
+    }
+
+    final existingSnap = _presentationSnapshot;
+    final isSamePresentationReRate = existingSnap != null &&
+        existingSnap.presentationToken == _presentationToken &&
+        existingSnap.sentenceId == sentence.id &&
+        existingSnap.ownerCollectionId == ownerCollectionId &&
+        existingSnap.mode == current.mode;
+
+    late final _PresentationRatingSnapshot activeSnap;
+    if (isSamePresentationReRate) {
+      activeSnap = existingSnap;
+    } else {
+      FsrsCardRecord? preExistingFsrs;
+      var allocatedCardId = 1;
+      if (current.mode == PracticeMode.recall) {
+        preExistingFsrs = await _loadFsrsRecordSafe(
+          ownerCollectionId: ownerCollectionId,
+          sentenceId: sentence.id,
+        );
+        allocatedCardId = preExistingFsrs?.cardId ??
+            await _allocateFsrsCardIdSafe(
+              ownerCollectionId: ownerCollectionId,
+              sentenceId: sentence.id,
+            );
+      }
+      final latencyForPresentation =
+          (current.mode == PracticeMode.recall &&
+                  _capturedRevealLatencySentenceId == sentence.id)
+              ? _capturedRevealLatencyMs
+              : null;
+
+      activeSnap = _PresentationRatingSnapshot(
+        presentationToken: _presentationToken,
+        sentenceId: sentence.id,
+        ownerCollectionId: ownerCollectionId,
+        mode: current.mode,
+        initialStars: current.scoreForActiveMode(sentence),
+        initialFsrsRecord: preExistingFsrs?.copyWith(),
+        allocatedCardId: allocatedCardId,
+        capturedRevealLatencyMs: latencyForPresentation,
+        preRateFocusQueue: List<String>.from(current.focusQueueSentenceIds),
+        preRateActiveQueueIndex: current.activeQueueIndex,
+        preRateReinforcementCounts:
+            Map<String, int>.from(current.reinforcementCountBySentenceId),
+      );
+      _presentationSnapshot = activeSnap;
+    }
+
+    final effectivePreviousStars = activeSnap.initialStars;
     final updated = switch (current.mode) {
       PracticeMode.shadowing => sentence.copyWith(comprehensionScore: clamped),
       PracticeMode.recall => sentence.copyWith(speakingScore: clamped),
@@ -376,20 +735,88 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
         .trim()
         .toLowerCase();
 
+    final reviewTimestampUtc = _nowUtc();
+
+    // Ścisła zasada Delayed-JOL:
+    // - Shadowing NIGDY nie aktualizuje karty FSRS dla `Speaking`.
+    // - Active Recall (dla oceny 1..5★) ZAWSZE przelicza FSRS od migawki bieżącej prezentacji.
+    FsrsReviewOutcome? fsrsOutcome;
+    if (current.mode == PracticeMode.recall && clamped >= 1) {
+      final fsrsService = ref.read(fsrsReviewServiceProvider);
+      fsrsOutcome = fsrsService.reviewRecall(
+        sentence: updated,
+        collectionId: ownerCollectionId,
+        languageCode: effectiveLang,
+        stars: clamped,
+        allocatedCardId: activeSnap.allocatedCardId,
+        baseRecord: activeSnap.initialFsrsRecord,
+        revealLatencyMs: activeSnap.capturedRevealLatencyMs,
+        reviewDateTimeUtc: reviewTimestampUtc,
+      );
+      await _saveFsrsRecordSafe(fsrsOutcome.updatedRecord);
+    }
+
+    // W trybie Recall zapisujemy każdą jawną ocenę (także delta == 0, np. 5★ → 5★ / 4★ → 4★).
+    // W trybie Shadowing zapisujemy zmianę oceny (clamped != effectivePreviousStars).
+    final shouldRecordEvent = current.mode == PracticeMode.recall
+        ? clamped >= 1 || clamped != effectivePreviousStars
+        : clamped != effectivePreviousStars;
+
+    final previousEventTs = activeSnap.lastRecordedEventTimestamp;
     RatingChangeEvent? recordedEvent;
-    if (clamped != previousStars) {
+
+    if (shouldRecordEvent) {
+      final rawLatency = activeSnap.capturedRevealLatencyMs;
+      final config = ref.read(learningEngineConfigProvider);
+      final validRecordedLatency = (rawLatency != null &&
+              rawLatency >= 0 &&
+              rawLatency <= config.rtInvalidUpperBoundMs)
+          ? rawLatency
+          : null;
+
       recordedEvent = RatingChangeEvent(
-        timestamp: DateTime.now().toUtc(),
+        timestamp: reviewTimestampUtc,
         collectionId: ownerCollectionId,
         sentenceId: sentence.id,
         sentenceTargetText: sentence.targetText,
         mode: _modeKey(current.mode),
-        previousStars: previousStars,
+        previousStars: effectivePreviousStars,
         newStars: clamped,
         languageCode: effectiveLang,
+        revealLatencyMs:
+            current.mode == PracticeMode.recall ? validRecordedLatency : null,
+        wasRtDegraded: fsrsOutcome?.wasRtDegraded ?? false,
+        fsrsEffectiveRating: fsrsOutcome?.effectiveRating.name,
       );
-      _sessionRatingEvents.add(recordedEvent);
+
+      if (isSamePresentationReRate && previousEventTs != null) {
+        final existingIdx = _sessionRatingEvents.lastIndexWhere(
+          (e) =>
+              e.sentenceId == sentence.id &&
+              e.collectionId == ownerCollectionId &&
+              e.mode == _modeKey(current.mode) &&
+              e.timestamp.toUtc().isAtSameMomentAs(previousEventTs.toUtc()),
+        );
+        if (existingIdx >= 0) {
+          _sessionRatingEvents[existingIdx] = recordedEvent;
+        } else {
+          _sessionRatingEvents.add(recordedEvent);
+        }
+      } else {
+        _sessionRatingEvents.add(recordedEvent);
+      }
+      activeSnap.lastRecordedEventTimestamp = reviewTimestampUtc;
+    } else if (isSamePresentationReRate && previousEventTs != null) {
+      // Użytkownik w Shadowingu wrócił dokładnie do oceny początkowej sprzed kliknięcia.
+      _sessionRatingEvents.removeWhere(
+        (e) =>
+            e.sentenceId == sentence.id &&
+            e.collectionId == ownerCollectionId &&
+            e.timestamp.toUtc().isAtSameMomentAs(previousEventTs.toUtc()),
+      );
+      activeSnap.lastRecordedEventTimestamp = null;
     }
+
     _sessionPracticedIds.add(sentence.id);
 
     var practiced = Set<String>.from(current.sessionPracticedSentenceIds);
@@ -402,19 +829,61 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
       mastered.remove(sentence.id);
     }
 
+    final refreshedTempState = current.copyWith(collection: refreshed);
+    final queueUpdate = _computeEnforcedDelayQueue(
+      baseQueue: activeSnap.preRateFocusQueue,
+      baseActiveIndex: activeSnap.preRateActiveQueueIndex,
+      baseReinforcementCounts: activeSnap.preRateReinforcementCounts,
+      nextVisibleSentences: refreshedTempState.visibleSentences,
+      ratedSentenceId: sentence.id,
+      mode: current.mode,
+      stars: clamped,
+    );
+
+    final nextVisible = refreshedTempState.visibleSentences;
+    final nextQueueSentences = refreshedTempState
+        .copyWith(
+          focusQueueSentenceIds: queueUpdate.queue,
+          activeQueueIndex: queueUpdate.activeIndex,
+        )
+        .focusQueueSentences;
+
+    final String? nextActiveId;
+    if (current.mode == PracticeMode.recall) {
+      nextActiveId = nextQueueSentences.isEmpty
+          ? null
+          : nextQueueSentences[
+                  queueUpdate.activeIndex.clamp(0, nextQueueSentences.length - 1)]
+              .id;
+    } else {
+      final stillVisible = current.activeSentenceId != null &&
+          nextVisible.any((s) => s.id == current.activeSentenceId);
+      nextActiveId = stillVisible
+          ? current.activeSentenceId
+          : (nextVisible.isNotEmpty ? nextVisible.first.id : null);
+    }
+
     state = current.copyWith(
       collection: refreshed,
       sessionPracticedSentenceIds: practiced,
       sessionMasteredSentenceIds: mastered,
+      focusQueueSentenceIds: queueUpdate.queue,
+      activeQueueIndex: queueUpdate.activeIndex,
+      reinforcementCountBySentenceId: queueUpdate.reinforcementCounts,
+      activeSentenceId: nextActiveId ?? current.activeSentenceId,
+      clearActiveSentenceId:
+          nextQueueSentences.isEmpty && nextVisible.isEmpty,
     );
     ref.invalidate(collectionsControllerProvider);
     ref.invalidate(metricsControllerProvider);
 
     if (recordedEvent != null) {
       try {
-        await ref
-            .read(ratingHistoryRepositoryProvider)
-            .recordEvent(recordedEvent);
+        await ref.read(ratingHistoryRepositoryProvider).replaceOrRecordEvent(
+              event: recordedEvent,
+              previousEventTimestamp:
+                  isSamePresentationReRate ? previousEventTs : null,
+            );
       } catch (_) {
         // Błąd dyskowy nie może blokować oceny fiszki.
       }
@@ -491,8 +960,13 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
 
     final refreshed =
         await repo.getById(current.collection.id) ?? current.collection;
+    final nextQueue = List<String>.from(current.focusQueueSentenceIds)
+      ..add(newSentence.id);
 
-    state = current.copyWith(collection: refreshed);
+    state = current.copyWith(
+      collection: refreshed,
+      focusQueueSentenceIds: nextQueue,
+    );
     ref.invalidate(collectionsControllerProvider);
   }
 
@@ -506,16 +980,26 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     final refreshed =
         await repo.getById(current.collection.id) ?? current.collection;
 
-    final nextActive =
-        refreshed.sentences.any((s) => s.id == current.activeSentenceId)
-        ? current.activeSentenceId
-        : refreshed.sentences.firstOrNull?.id;
+    final nextQueue = current.focusQueueSentenceIds
+        .where((id) => id != sentenceId)
+        .toList();
+    final safeQueueIdx = nextQueue.isEmpty
+        ? 0
+        : current.activeQueueIndex.clamp(0, nextQueue.length - 1);
+    final nextActive = nextQueue.isNotEmpty
+        ? nextQueue[safeQueueIdx]
+        : (refreshed.sentences.any((s) => s.id == current.activeSentenceId)
+            ? current.activeSentenceId
+            : refreshed.sentences.firstOrNull?.id);
 
     state = current.copyWith(
       collection: refreshed,
+      focusQueueSentenceIds: nextQueue,
+      activeQueueIndex: safeQueueIdx,
       activeSentenceId: nextActive,
       clearActiveSentenceId: nextActive == null,
     );
+    _startStimulusTimer(nextActive);
     ref.invalidate(collectionsControllerProvider);
   }
 
@@ -525,15 +1009,124 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     final sentences = current.visibleSentences;
     if (sentences.isEmpty) return;
     final clamped = index.clamp(0, sentences.length - 1);
-    state = current.copyWith(activeSentenceId: sentences[clamped].id);
+    final targetId = sentences[clamped].id;
+
+    final queue = current.focusQueueSentences;
+    var queueIdx = current.activeQueueIndex;
+    if (queue.isEmpty ||
+        queueIdx < 0 ||
+        queueIdx >= queue.length ||
+        queue[queueIdx].id != targetId) {
+      final found = queue.indexWhere((s) => s.id == targetId);
+      if (found >= 0) queueIdx = found;
+    }
+
+    final changedCard = targetId != current.activeSentenceId;
+    state = current.copyWith(
+      activeSentenceId: targetId,
+      activeQueueIndex: queueIdx,
+    );
+    if (changedCard) {
+      _startStimulusTimer(targetId);
+    }
+  }
+
+  /// Ustawia aktywny indeks w kolejce `FocusMode` ([PracticeSessionState.focusQueueSentences]).
+  /// Przy przejściu na kolejną pozycję w trybie `Recall` karta startuje zakryta
+  /// (nawet jeśli była już odkrywana wcześniej przed `Enforced Delay`) i uruchamia
+  /// nowy pomiar czasu reakcji ARTS.
+  void setFocusQueueIndex(int queueIndex) {
+    final current = state;
+    if (current == null) return;
+    final queue = current.focusQueueSentences;
+    if (queue.isEmpty) return;
+
+    final clamped = queueIndex.clamp(0, queue.length - 1);
+    final targetSentence = queue[clamped];
+    final positionChanged = clamped != current.activeQueueIndex ||
+        targetSentence.id != current.activeSentenceId;
+
+    var nextRevealed = current.revealedSentenceIds;
+    if (positionChanged && current.mode == PracticeMode.recall) {
+      nextRevealed = Set<String>.from(current.revealedSentenceIds)
+        ..remove(targetSentence.id);
+    }
+
+    if (current.isPlayingContinuous) {
+      _manualSkipToSentenceId = targetSentence.id;
+      _manualSkipToQueueIndex = clamped;
+      state = current.copyWith(
+        activeSentenceId: targetSentence.id,
+        activeQueueIndex: clamped,
+        revealedSentenceIds: nextRevealed,
+        activeAudioChannel: ActiveAudioChannel.none,
+      );
+      ref.read(audioPlaybackServiceProvider).stop();
+    } else {
+      state = current.copyWith(
+        activeSentenceId: targetSentence.id,
+        activeQueueIndex: clamped,
+        revealedSentenceIds: nextRevealed,
+      );
+      if (positionChanged ||
+          (current.mode == PracticeMode.recall &&
+              _rtTrackedSentenceId != targetSentence.id)) {
+        _startStimulusTimer(targetSentence.id);
+      }
+    }
+  }
+
+  /// Synchronizuje kursor kolejki `FocusMode` przy wejściu na `FocusModeScreen`
+  /// z podanym indeksem widocznej listy zdań.
+  void enterFocusMode({required int initialVisibleIndex}) {
+    final current = state;
+    if (current == null) return;
+    final visible = current.visibleSentences;
+    if (visible.isEmpty) return;
+    final safeVisibleIdx = initialVisibleIndex.clamp(0, visible.length - 1);
+    final targetId = visible[safeVisibleIdx].id;
+
+    final queue = current.focusQueueSentences;
+    if (queue.isEmpty) return;
+
+    var resolvedQueueIdx =
+        current.activeQueueIndex.clamp(0, queue.length - 1);
+    if (queue[resolvedQueueIdx].id != targetId) {
+      final found = queue.indexWhere((s) => s.id == targetId);
+      if (found >= 0) {
+        resolvedQueueIdx = found;
+      }
+    }
+
+    state = current.copyWith(
+      activeSentenceId: queue[resolvedQueueIdx].id,
+      activeQueueIndex: resolvedQueueIdx,
+    );
+    if (current.mode == PracticeMode.recall &&
+        !current.revealedSentenceIds.contains(queue[resolvedQueueIdx].id) &&
+        _rtTrackedSentenceId != queue[resolvedQueueIdx].id) {
+      _startStimulusTimer(queue[resolvedQueueIdx].id);
+    }
   }
 
   void toggleWeakSentencesFilter() {
     final current = state;
     if (current == null) return;
-    state = current.copyWith(
-      filterOnlyWeakSentences: !current.filterOnlyWeakSentences,
+    final nextFilter = !current.filterOnlyWeakSentences;
+    final tempState = current.copyWith(filterOnlyWeakSentences: nextFilter);
+    final nextVisible = tempState.visibleSentences;
+    final nextQueue = nextVisible.map((s) => s.id).toList();
+    final idx = nextVisible.indexWhere((s) => s.id == current.activeSentenceId);
+    final safeIdx = idx >= 0 ? idx : 0;
+    final nextActiveId = nextVisible.isEmpty ? null : nextVisible[safeIdx].id;
+
+    state = tempState.copyWith(
+      focusQueueSentenceIds: nextQueue,
+      activeQueueIndex: safeIdx,
+      activeSentenceId: nextActiveId,
+      clearActiveSentenceId: nextActiveId == null,
     );
+    _startStimulusTimer(nextActiveId);
   }
 
   void cycleRecallThinkingDuration() {
@@ -553,9 +1146,10 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     final nextRevealed = Set<String>.from(current.revealedSentenceIds);
     final wasRevealed = nextRevealed.contains(sentence.id);
     if (!wasRevealed) {
+      _captureManualRevealLatency(sentence.id);
       nextRevealed.add(sentence.id);
       state = current.copyWith(revealedSentenceIds: nextRevealed);
-      if (current.mode == PracticeMode.recall) {
+      if (current.mode == PracticeMode.recall && !current.isPlayingContinuous) {
         await playSentenceAudio(sentence);
       }
       return;
@@ -606,6 +1200,7 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
 
   void pauseContinuousPlayback() {
     _manualSkipToSentenceId = null;
+    _manualSkipToQueueIndex = null;
     _loopToken++;
     _isLoopRunning = false;
     final playback = ref.read(audioPlaybackServiceProvider);
@@ -842,6 +1437,28 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
   void skipToNextSentence() {
     final current = state;
     if (current == null) return;
+
+    if (current.mode == PracticeMode.recall) {
+      final queue = current.focusQueueSentences;
+      if (queue.isEmpty) return;
+      final nextQueueIndex = (current.activeQueueIndex + 1) % queue.length;
+      final nextSentence = queue[nextQueueIndex];
+
+      if (current.isPlayingContinuous) {
+        _manualSkipToQueueIndex = nextQueueIndex;
+        _manualSkipToSentenceId = nextSentence.id;
+        state = current.copyWith(
+          activeSentenceId: nextSentence.id,
+          activeQueueIndex: nextQueueIndex,
+          activeAudioChannel: ActiveAudioChannel.none,
+        );
+        ref.read(audioPlaybackServiceProvider).stop();
+      } else {
+        setFocusQueueIndex(nextQueueIndex);
+      }
+      return;
+    }
+
     final sentences = current.visibleSentences;
     if (sentences.isEmpty) return;
 
@@ -867,6 +1484,29 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
   void skipToPreviousSentence() {
     final current = state;
     if (current == null) return;
+
+    if (current.mode == PracticeMode.recall) {
+      final queue = current.focusQueueSentences;
+      if (queue.isEmpty) return;
+      final prevQueueIndex =
+          (current.activeQueueIndex - 1 + queue.length) % queue.length;
+      final prevSentence = queue[prevQueueIndex];
+
+      if (current.isPlayingContinuous) {
+        _manualSkipToQueueIndex = prevQueueIndex;
+        _manualSkipToSentenceId = prevSentence.id;
+        state = current.copyWith(
+          activeSentenceId: prevSentence.id,
+          activeQueueIndex: prevQueueIndex,
+          activeAudioChannel: ActiveAudioChannel.none,
+        );
+        ref.read(audioPlaybackServiceProvider).stop();
+      } else {
+        setFocusQueueIndex(prevQueueIndex);
+      }
+      return;
+    }
+
     final sentences = current.visibleSentences;
     if (sentences.isEmpty) return;
 
@@ -906,7 +1546,8 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
   bool _shouldContinueLoop(int token) {
     return state?.isPlayingContinuous == true &&
         token == _loopToken &&
-        _manualSkipToSentenceId == null;
+        _manualSkipToSentenceId == null &&
+        _manualSkipToQueueIndex == null;
   }
 
   int _sentenceIndexForId(List<Sentence> sentences, String? id) {
@@ -920,6 +1561,14 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     String? startFromSentenceId,
   ) async {
     var currentId = startFromSentenceId ?? state!.activeSentenceId;
+    var currentQueueIndex = state!.activeQueueIndex;
+    if (startFromSentenceId != null && state!.mode == PracticeMode.recall) {
+      final queue = state!.focusQueueSentences;
+      final idx = queue.indexWhere((s) => s.id == startFromSentenceId);
+      if (idx >= 0) {
+        currentQueueIndex = idx;
+      }
+    }
 
     if (state!.visibleSentences.isEmpty) {
       pauseContinuousPlayback();
@@ -927,6 +1576,69 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     }
 
     while (_shouldContinueLoop(token)) {
+      if (state!.mode == PracticeMode.recall) {
+        final queue = state!.focusQueueSentences;
+        if (queue.isEmpty) {
+          pauseContinuousPlayback();
+          return;
+        }
+        final safeQueueIdx = currentQueueIndex.clamp(0, queue.length - 1);
+        final sentence = queue[safeQueueIdx];
+        await _runRecallSentence(
+          sentence,
+          token,
+          queueIndex: safeQueueIdx,
+        );
+
+        if (_manualSkipToQueueIndex != null || _manualSkipToSentenceId != null) {
+          if (_manualSkipToQueueIndex != null) {
+            currentQueueIndex = _manualSkipToQueueIndex!;
+          } else if (_manualSkipToSentenceId != null) {
+            final idx = state!.focusQueueSentences.indexWhere(
+              (s) => s.id == _manualSkipToSentenceId,
+            );
+            currentQueueIndex = idx >= 0 ? idx : 0;
+          }
+          _manualSkipToQueueIndex = null;
+          _manualSkipToSentenceId = null;
+          continue;
+        }
+        if (!_shouldContinueLoop(token)) return;
+
+        await _interruptibleDelay(state!.pauseBetweenSentences, token);
+        if (_manualSkipToQueueIndex != null || _manualSkipToSentenceId != null) {
+          if (_manualSkipToQueueIndex != null) {
+            currentQueueIndex = _manualSkipToQueueIndex!;
+          } else if (_manualSkipToSentenceId != null) {
+            final idx = state!.focusQueueSentences.indexWhere(
+              (s) => s.id == _manualSkipToSentenceId,
+            );
+            currentQueueIndex = idx >= 0 ? idx : 0;
+          }
+          _manualSkipToQueueIndex = null;
+          _manualSkipToSentenceId = null;
+          continue;
+        }
+        if (!_shouldContinueLoop(token)) return;
+
+        final nextQueue = state!.focusQueueSentences;
+        if (nextQueue.isEmpty) {
+          pauseContinuousPlayback();
+          return;
+        }
+        final nextQueueIdx = safeQueueIdx + 1;
+        if (nextQueueIdx >= nextQueue.length) {
+          if (state!.isListLoopEnabled) {
+            currentQueueIndex = 0;
+            continue;
+          }
+          pauseContinuousPlayback();
+          return;
+        }
+        currentQueueIndex = nextQueueIdx;
+        continue;
+      }
+
       final sentences = state!.visibleSentences;
       if (sentences.isEmpty) {
         pauseContinuousPlayback();
@@ -936,15 +1648,12 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
       final sentenceIndex = _sentenceIndexForId(sentences, currentId);
       final sentence = sentences[sentenceIndex];
 
-      if (state!.mode == PracticeMode.recall) {
-        await _runRecallSentence(sentence, token);
-      } else {
-        await _runShadowingSentence(sentence, token);
-      }
+      await _runShadowingSentence(sentence, token);
 
       if (_manualSkipToSentenceId != null) {
         currentId = _manualSkipToSentenceId!;
         _manualSkipToSentenceId = null;
+        _manualSkipToQueueIndex = null;
         continue;
       }
       if (!_shouldContinueLoop(token)) return;
@@ -954,6 +1663,7 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
       if (_manualSkipToSentenceId != null) {
         currentId = _manualSkipToSentenceId!;
         _manualSkipToSentenceId = null;
+        _manualSkipToQueueIndex = null;
         continue;
       }
       if (!_shouldContinueLoop(token)) return;
@@ -998,13 +1708,19 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     );
   }
 
-  Future<void> _runRecallSentence(Sentence sentence, int token) async {
+  Future<void> _runRecallSentence(
+    Sentence sentence,
+    int token, {
+    int? queueIndex,
+  }) async {
     final hidden = Set<String>.from(state!.revealedSentenceIds)
       ..remove(sentence.id);
     state = state!.copyWith(
       activeSentenceId: sentence.id,
+      activeQueueIndex: queueIndex ?? state!.activeQueueIndex,
       revealedSentenceIds: hidden,
     );
+    _startStimulusTimer(sentence.id);
     await _publishPipThinking(sentence);
     if (!_shouldContinueLoop(token)) return;
 
@@ -1067,9 +1783,14 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
 
           // Odkryj zdanie w trybie recall po pauzie Active Recall
           if (isRecallMode) {
-            final revealed = Set<String>.from(state!.revealedSentenceIds)
-              ..add(sentence.id);
-            state = state!.copyWith(revealedSentenceIds: revealed);
+            final alreadyRevealed =
+                state!.revealedSentenceIds.contains(sentence.id);
+            if (!alreadyRevealed) {
+              _markAutoRevealed(sentence.id);
+              final revealed = Set<String>.from(state!.revealedSentenceIds)
+                ..add(sentence.id);
+              state = state!.copyWith(revealedSentenceIds: revealed);
+            }
             await _publishPipRevealed(sentence);
             if (!_shouldContinueLoop(token)) return;
           }
@@ -1126,9 +1847,14 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
             if (!_shouldContinueLoop(token)) return;
 
             if (isRecallMode && rep == 1) {
-              final revealed = Set<String>.from(state!.revealedSentenceIds)
-                ..add(sentence.id);
-              state = state!.copyWith(revealedSentenceIds: revealed);
+              final alreadyRevealed =
+                  state!.revealedSentenceIds.contains(sentence.id);
+              if (!alreadyRevealed) {
+                _markAutoRevealed(sentence.id);
+                final revealed = Set<String>.from(state!.revealedSentenceIds)
+                  ..add(sentence.id);
+                state = state!.copyWith(revealedSentenceIds: revealed);
+              }
               await _publishPipRevealed(sentence);
               if (!_shouldContinueLoop(token)) return;
             }
@@ -1163,9 +1889,14 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
             await _interruptibleDelay(state!.recallThinkingDuration, token);
             if (!_shouldContinueLoop(token)) return;
 
-            final revealed = Set<String>.from(state!.revealedSentenceIds)
-              ..add(sentence.id);
-            state = state!.copyWith(revealedSentenceIds: revealed);
+            final alreadyRevealed =
+                state!.revealedSentenceIds.contains(sentence.id);
+            if (!alreadyRevealed) {
+              _markAutoRevealed(sentence.id);
+              final revealed = Set<String>.from(state!.revealedSentenceIds)
+                ..add(sentence.id);
+              state = state!.copyWith(revealedSentenceIds: revealed);
+            }
             await _publishPipRevealed(sentence);
             if (!_shouldContinueLoop(token)) return;
           }
@@ -1219,6 +1950,23 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     }
   }
 
+  Future<void> _persistUpdatedSentenceInSession(Sentence updated) async {
+    final current = state;
+    if (current == null) return;
+    final repo = ref.read(collectionRepositoryProvider);
+    final ownerCollectionId = current.ownerCollectionIdFor(updated.id);
+    await repo.updateSentence(ownerCollectionId, updated);
+
+    final latest = state;
+    if (latest == null) return;
+    final refreshed =
+        (latest.isFocusedSession || latest.sentenceOwnerCollectionIds.isNotEmpty)
+            ? _replaceSentenceInSessionCollection(latest.collection, updated)
+            : (await repo.getById(latest.collection.id) ?? latest.collection);
+    state = state?.copyWith(collection: refreshed);
+    ref.invalidate(collectionsControllerProvider);
+  }
+
   Future<String?> _ensureTargetAudioPath(Sentence sentence) async {
     final current = state;
     if (current == null) return null;
@@ -1261,14 +2009,8 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
             final storedPath = docsPath != null
                 ? AudioPathResolver.toRelativePath(materializedPath, docsPath)
                 : materializedPath;
-            final repo = ref.read(collectionRepositoryProvider);
             final withPath = sentence.copyWith(targetAudioPath: storedPath);
-            await repo.updateSentence(current.collection.id, withPath);
-
-            final refreshed =
-                await repo.getById(current.collection.id) ?? current.collection;
-            state = state?.copyWith(collection: refreshed);
-            ref.invalidate(collectionsControllerProvider);
+            await _persistUpdatedSentenceInSession(withPath);
             return materializedPath;
           }
         } catch (e) {
@@ -1278,7 +2020,6 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     }
 
     final tts = ref.read(azureTtsServiceProvider);
-    final repo = ref.read(collectionRepositoryProvider);
     final settingsRepo = ref.read(appSettingsRepositoryProvider);
 
     AppSettings settings = const AppSettings();
@@ -1307,12 +2048,7 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
         : path;
     if (storedPath != sentence.targetAudioPath) {
       final withPath = sentence.copyWith(targetAudioPath: storedPath);
-      await repo.updateSentence(current.collection.id, withPath);
-
-      final refreshed =
-          await repo.getById(current.collection.id) ?? current.collection;
-      state = state?.copyWith(collection: refreshed);
-      ref.invalidate(collectionsControllerProvider);
+      await _persistUpdatedSentenceInSession(withPath);
     }
 
     return path;
@@ -1352,15 +2088,9 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
             final storedPath = docsPath != null
                 ? AudioPathResolver.toRelativePath(materializedPath, docsPath)
                 : materializedPath;
-            final repo = ref.read(collectionRepositoryProvider);
             final withPath =
                 sentence.copyWith(translationAudioPath: storedPath);
-            await repo.updateSentence(current.collection.id, withPath);
-
-            final refreshed =
-                await repo.getById(current.collection.id) ?? current.collection;
-            state = state?.copyWith(collection: refreshed);
-            ref.invalidate(collectionsControllerProvider);
+            await _persistUpdatedSentenceInSession(withPath);
             return materializedPath;
           }
         } catch (e) {
@@ -1370,7 +2100,6 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
     }
 
     final tts = ref.read(azureTtsServiceProvider);
-    final repo = ref.read(collectionRepositoryProvider);
     final settingsRepo = ref.read(appSettingsRepositoryProvider);
 
     AppSettings settings = const AppSettings();
@@ -1415,12 +2144,7 @@ class PracticeSessionNotifier extends Notifier<PracticeSessionState?> {
           : path;
       if (storedPath != sentence.translationAudioPath) {
         final withPath = sentence.copyWith(translationAudioPath: storedPath);
-        await repo.updateSentence(current.collection.id, withPath);
-
-        final refreshed =
-            await repo.getById(current.collection.id) ?? current.collection;
-        state = state?.copyWith(collection: refreshed);
-        ref.invalidate(collectionsControllerProvider);
+        await _persistUpdatedSentenceInSession(withPath);
       }
     }
 

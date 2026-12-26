@@ -52,7 +52,8 @@ class PracticeSessionScreen extends ConsumerStatefulWidget {
       _PracticeSessionScreenState();
 }
 
-class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
+class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen>
+    with WidgetsBindingObserver {
   final _sentenceItemKeys = <String, GlobalKey>{};
   bool _forceListViewInLandscape = false;
   bool _allowPop = false;
@@ -61,6 +62,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       ref.read(practiceSessionProvider.notifier).startSession(
@@ -70,6 +72,13 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
             sentenceOwnerCollectionIds: widget.sentenceOwnerCollectionIds,
           );
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    ref
+        .read(practiceSessionProvider.notifier)
+        .handleAppLifecycleStateChanged(state);
   }
 
   Future<void> _handleExit() async {
@@ -114,6 +123,7 @@ class _PracticeSessionScreenState extends ConsumerState<PracticeSessionScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     try {
       ref.read(practiceSessionProvider.notifier).endSession();
     } catch (_) {}
