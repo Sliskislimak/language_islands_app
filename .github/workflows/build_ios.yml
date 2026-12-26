@@ -56,20 +56,22 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/friend-guide-website' || github.ref == 'refs/heads/feat/friend-shared-list-sync'
         with:
-          tag_name: v2.1.1
-          name: "Language Islands v2.1.1 (Release)"
+          tag_name: v2.2.1
+          name: "Language Islands v2.2.1 (Release)"
           draft: false
           prerelease: false
           body: |
-            ## 🌸 Language Islands v2.1.1 (iOS IPA)
+            ## 🌸 Language Islands v2.2.1 (iOS IPA)
 
-            Pilna aktualizacja naprawcza (v2.1.1+8) dla iOS / SideStore.
+            Aktualizacja (v2.2.1+9) dla iOS / SideStore.
 
-            ### 🛠️ Poprawki w v2.1.1
-            - 🏝️ **Trwały, niezmienny język per wyspa**: globalny przełącznik aktywnego języka nie nadpisuje już istniejących wysp; dodano deterministyczny `LanguageDetector`, automatyczną naprawę uszkodzonych kolekcji przy ładowaniu oraz akcję **„Zmień język tej wyspy”**.
-            - 🔊 **Edge TTS (`ru-RU-DmitryNeural` i inne głosy)**: przywrócono wymagany nagłówek SSML `xml:lang='en-US'`, dodano szczegółową diagnostykę błędów oraz poprawiono sekcje TTS w `SettingsScreen` (widoczny `Japoński (ja)` i dopasowane presety tłumaczenia).
-            - 🎙️ **Accent Lab na iOS**: dodano natywny wybór plików `.mp3` / `.m4a` / `.wav` z aplikacji Pliki / iCloud Drive (`UIDocumentPickerViewController` bez `Podfile`) oraz pobieranie bezpośredniego klipu z linku URL i bezpieczną transliterację nazw z cyrylicą.
-            - 📱 **Poprawki UI (iPhone 375px)**: czytelny tytuł w `CollectionsScreen` bez ucinania, dolny margines pod FAB, zwięzły przycisk **„Zapisz”** i **„Wstaw domyślny URL”** w konfiguracji Oracle Cloud.
+            ### ✨ Nowości i poprawki w v2.2.1
+            - 👁️ **Ukrywanie wybranych elementów w trybie poziomym (`LandscapeExerciseView`)**: niezależna ikona oka przy tekście docelowym (np. cyrylicy/kanji), katakanie, zapisie fonetycznym i tłumaczeniu — stuknięcie zmienia element w kafelek z przekreślonym okiem, a ponowne stuknięcie odblokowuje podgląd (stan utrzymuje się między zdaniami).
+            - 🏷️ **Dynamiczny skrót języka na górnym pasku w pionie**: przycisk trybu audio obok liczby powtórzeń pokazuje teraz aktualny język wyspy (np. `Tylko RU`, `1x PL → N× RU`, `PL ⇄ RU`) zamiast zhardkodowanego `Tylko JP`.
+            - 🏝️ **Trwały, niezmienny język per wyspa**: globalny przełącznik aktywnego języka nie nadpisuje istniejących wysp; deterministyczny `LanguageDetector`, auto-naprawa oraz akcja **„Zmień język tej wyspy”**.
+            - 🔊 **Edge TTS (`ru-RU-DmitryNeural` i inne głosy)**: przywrócony nagłówek SSML `xml:lang='en-US'`, diagnostyka błędów oraz poprawione sekcje TTS w `SettingsScreen`.
+            - 🎙️ **Accent Lab na iOS**: natywny wybór plików `.mp3` / `.m4a` / `.wav` z aplikacji Pliki / iCloud Drive (`UIDocumentPickerViewController` bez `Podfile`) oraz pobieranie z URL i transliteracja nazw z cyrylicą.
+            - 📱 **Poprawki UI (iPhone 375px)**: czytelny tytuł w `CollectionsScreen`, dolny margines pod FAB, jednoliniowy przycisk **„Zapisz”** i **„Wstaw domyślny URL”** w Oracle Cloud.
 
             ### 📱 How to Install via SideStore
             1. Download `Runner.ipa` on your iPhone in Safari.

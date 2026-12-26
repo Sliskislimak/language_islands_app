@@ -112,6 +112,23 @@ void main() {
       expect(AudioTranslationMode.disabled.shortLabel, 'Tylko JP');
       expect(AudioTranslationMode.prefix.shortLabel, '1x PL → N× JP');
       expect(AudioTranslationMode.alternating.shortLabel, 'PL ⇄ JP');
+
+      expect(
+        AudioTranslationMode.disabled.shortLabelFor(targetCode: 'ru'),
+        'Tylko RU',
+      );
+      expect(
+        AudioTranslationMode.prefix.shortLabelFor(targetCode: 'ru', translationCode: 'pl'),
+        '1x PL → N× RU',
+      );
+      expect(
+        AudioTranslationMode.alternating.shortLabelFor(targetCode: 'pl', translationCode: 'ja'),
+        'JP ⇄ PL',
+      );
+      expect(
+        AudioTranslationMode.disabled.shortLabelFor(targetCode: 'en'),
+        'Tylko EN',
+      );
     });
 
     test('AudioTranslationMode.next cycles sequentially', () {

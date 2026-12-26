@@ -15,11 +15,27 @@ enum AudioTranslationMode {
         AudioTranslationMode.alternating => 'Naprzemiennie',
       };
 
-  String get shortLabel => switch (this) {
-        AudioTranslationMode.disabled => 'Tylko JP',
-        AudioTranslationMode.prefix => '1x PL → N× JP',
-        AudioTranslationMode.alternating => 'PL ⇄ JP',
-      };
+  String get shortLabel => shortLabelFor();
+
+  String shortLabelFor({
+    String targetCode = 'ja',
+    String translationCode = 'pl',
+  }) {
+    final target = _displayCode(targetCode, fallback: 'JP');
+    final translation = _displayCode(translationCode, fallback: 'PL');
+    return switch (this) {
+      AudioTranslationMode.disabled => 'Tylko $target',
+      AudioTranslationMode.prefix => '1x $translation → N× $target',
+      AudioTranslationMode.alternating => '$translation ⇄ $target',
+    };
+  }
+
+  static String _displayCode(String code, {required String fallback}) {
+    final normalized = code.trim().toLowerCase();
+    if (normalized.isEmpty) return fallback;
+    if (normalized == 'ja') return 'JP';
+    return normalized.toUpperCase();
+  }
 
   String get description => switch (this) {
         AudioTranslationMode.disabled =>

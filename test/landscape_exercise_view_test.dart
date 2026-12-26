@@ -502,4 +502,97 @@ void main() {
       expect(find.byType(LandscapeExerciseView), findsOneWidget);
     });
   });
+
+  group('LandscapeExerciseView Per-Element Visibility Toggles', () {
+    testWidgets('hides and reveals Cyrillic/target, phonetic reading, and translation with eye icon across sentences', (tester) async {
+      setLandscape(tester);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      const russianCollection = SentenceCollection(
+        id: 'col_ru_vis',
+        title: 'Rosyjski Shadowing',
+        cefrLevel: 'A1',
+        tags: ['ru'],
+        isCustomIsland: false,
+        targetLanguage: 'ru',
+        sentences: [
+          Sentence(
+            id: 'r1',
+            targetText: 'Это очень красивое место.',
+            phoneticReading: 'Eta Ocziń kraSIwaje MIEsta.',
+            sourceText: 'To bardzo piękne miejsce.',
+          ),
+          Sentence(
+            id: 'r2',
+            targetText: 'Привет, как дела?',
+            phoneticReading: 'PriWIET, kak dieŁA?',
+            sourceText: 'Cześć, jak się masz?',
+          ),
+        ],
+      );
+
+      memoryRepo.seed(russianCollection);
+      final notifier = container.read(practiceSessionProvider.notifier);
+      notifier.startSession(russianCollection);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: LandscapeExerciseView(onExit: () {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Initially all 3 elements are visible
+      expect(find.text('Это очень красивое место.'), findsOneWidget);
+      expect(find.text('Eta Ocziń kraSIwaje MIEsta.'), findsOneWidget);
+      expect(find.text('To bardzo piękne miejsce.'), findsOneWidget);
+
+      // Hide target text (Cyrillic)
+      await tester.tap(find.byKey(const ValueKey('landscape_toggle_target_visibility')));
+      await tester.pumpAndSettle();
+      expect(find.text('Это очень красивое место.'), findsNothing);
+      expect(find.text('Rosyjski ukryty'), findsOneWidget);
+      expect(find.byIcon(Icons.visibility_off_rounded), findsOneWidget);
+
+      // Hide phonetic reading
+      await tester.tap(find.byKey(const ValueKey('landscape_toggle_romaji_visibility')));
+      await tester.pumpAndSettle();
+      expect(find.text('Eta Ocziń kraSIwaje MIEsta.'), findsNothing);
+      expect(find.text('Zapis fonetyczny ukryty'), findsOneWidget);
+
+      // Hide Polish translation
+      await tester.tap(find.byKey(const ValueKey('landscape_toggle_translation_visibility')));
+      await tester.pumpAndSettle();
+      expect(find.text('To bardzo piękne miejsce.'), findsNothing);
+      expect(find.text('Tłumaczenie ukryte'), findsOneWidget);
+      expect(find.byIcon(Icons.visibility_off_rounded), findsNWidgets(3));
+
+      // Navigate to next sentence — visibility state persists
+      await tester.tap(find.byTooltip('Następne zdanie'));
+      await tester.pumpAndSettle();
+      expect(find.text('Привет, как дела?'), findsNothing);
+      expect(find.text('PriWIET, kak dieŁA?'), findsNothing);
+      expect(find.text('Cześć, jak się masz?'), findsNothing);
+      expect(find.text('Rosyjski ukryty'), findsOneWidget);
+
+      // Tap crossed-out eye pill on target text to unlock/reveal it
+      await tester.tap(find.byKey(const ValueKey('landscape_toggle_target_visibility')));
+      await tester.pumpAndSettle();
+      expect(find.text('Привет, как дела?'), findsOneWidget);
+      expect(find.text('PriWIET, kak dieŁA?'), findsNothing);
+
+      // Tap crossed-out eye pill on translation to unlock/reveal it
+      await tester.tap(find.byKey(const ValueKey('landscape_toggle_translation_visibility')));
+      await tester.pumpAndSettle();
+      expect(find.text('Cześć, jak się masz?'), findsOneWidget);
+
+      expect(tester.takeException(), isNull);
+    });
+  });
 }

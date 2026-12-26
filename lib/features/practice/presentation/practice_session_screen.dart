@@ -1022,9 +1022,13 @@ class _AudioSettingsChip extends ConsumerWidget {
         ? 'Lektor tłumaczenia: ${lang.flagEmoji} ${lang.name} (${lang.voiceDisplayName}) · ${mode.label} (kliknij, aby dostosować audio)'
         : 'Lektor tłumaczenia: ${mode.label} (kliknij, aby dostosować audio)';
 
+    final shortLabel = mode.shortLabelFor(
+      targetCode: session.targetLanguage,
+      translationCode: session.translationLanguage,
+    );
     final label = isModeActive
-        ? '${lang.flagEmoji} ${mode.shortLabel}'
-        : mode.shortLabel;
+        ? '${lang.flagEmoji} $shortLabel'
+        : shortLabel;
 
     return Tooltip(
       message: tooltip,

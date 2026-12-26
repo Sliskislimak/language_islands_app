@@ -31,6 +31,11 @@ class LandscapeExerciseView extends ConsumerStatefulWidget {
 class _LandscapeExerciseViewState extends ConsumerState<LandscapeExerciseView> {
   final FocusNode _focusNode = FocusNode();
 
+  bool _hideTarget = false;
+  bool _hideKatakana = false;
+  bool _hideRomaji = false;
+  bool _hideTranslation = false;
+
   @override
   void initState() {
     super.initState();
@@ -466,7 +471,7 @@ class _LandscapeExerciseViewState extends ConsumerState<LandscapeExerciseView> {
           if (isRecallHidden) ...[
             _buildConcealedRecallBlock(sentence, mode, targetLangName),
           ] else ...[
-            // ROW 1: Japanese original text (Kanji / Kana) - Primary Target Script
+            // ROW 1: Original target script (Cyrillic / Kanji / Kana / etc.)
             _AutoFitRow(
               text: lines.targetText,
               style: TextStyle(
@@ -490,6 +495,15 @@ class _LandscapeExerciseViewState extends ConsumerState<LandscapeExerciseView> {
                       : 'Audio docelowe')
                   : null,
               badgeColor: AppTheme.sakuraPrimary,
+              isHidden: _hideTarget,
+              hiddenLabel: '$targetLangName ukryty',
+              toggleKey: const ValueKey('landscape_toggle_target_visibility'),
+              toggleTooltip: _hideTarget
+                  ? 'Pokaż tekst docelowy'
+                  : 'Ukryj tekst docelowy',
+              onToggleVisibility: () {
+                setState(() => _hideTarget = !_hideTarget);
+              },
               onTap: () => _handleRevealOrPlay(sentence, mode, isRevealed),
             ),
 
@@ -507,11 +521,20 @@ class _LandscapeExerciseViewState extends ConsumerState<LandscapeExerciseView> {
                   letterSpacing: 1.0,
                 ),
                 isHighlighted: isTargetActive,
+                isHidden: _hideKatakana,
+                hiddenLabel: 'Katakana ukryta',
+                toggleKey: const ValueKey('landscape_toggle_katakana_visibility'),
+                toggleTooltip: _hideKatakana
+                    ? 'Pokaż katakanę'
+                    : 'Ukryj katakanę',
+                onToggleVisibility: () {
+                  setState(() => _hideKatakana = !_hideKatakana);
+                },
                 onTap: () => _handleRevealOrPlay(sentence, mode, isRevealed),
               ),
             ],
 
-            // ROW 3: Phonetic transcription (Romaji) - Smooth Pronunciation
+            // ROW 3: Phonetic transcription (Romaji / Latin reading) - Smooth Pronunciation
             if (lines.romaji != null) ...[
               const Spacer(flex: 1),
               _AutoFitRow(
@@ -531,6 +554,15 @@ class _LandscapeExerciseViewState extends ConsumerState<LandscapeExerciseView> {
                       : null,
                 ),
                 isHighlighted: isTargetActive,
+                isHidden: _hideRomaji,
+                hiddenLabel: 'Zapis fonetyczny ukryty',
+                toggleKey: const ValueKey('landscape_toggle_romaji_visibility'),
+                toggleTooltip: _hideRomaji
+                    ? 'Pokaż zapis fonetyczny'
+                    : 'Ukryj zapis fonetyczny',
+                onToggleVisibility: () {
+                  setState(() => _hideRomaji = !_hideRomaji);
+                },
                 onTap: () => _handleRevealOrPlay(sentence, mode, isRevealed),
               ),
             ],
@@ -570,6 +602,15 @@ class _LandscapeExerciseViewState extends ConsumerState<LandscapeExerciseView> {
             badgeColor: isTranslationActive
                 ? AppTheme.yellowPrompt
                 : AppTheme.textMuted,
+            isHidden: _hideTranslation,
+            hiddenLabel: 'Tłumaczenie ukryte',
+            toggleKey: const ValueKey('landscape_toggle_translation_visibility'),
+            toggleTooltip: _hideTranslation
+                ? 'Pokaż tłumaczenie'
+                : 'Ukryj tłumaczenie',
+            onToggleVisibility: () {
+              setState(() => _hideTranslation = !_hideTranslation);
+            },
             onTap: () => _handleRevealOrPlay(sentence, mode, isRevealed),
           ),
 
@@ -648,6 +689,11 @@ class _AutoFitRow extends StatelessWidget {
     this.isHighlighted = false,
     this.badgeText,
     this.badgeColor,
+    this.isHidden = false,
+    this.hiddenLabel,
+    this.toggleKey,
+    this.toggleTooltip,
+    this.onToggleVisibility,
     this.onTap,
   });
 
@@ -656,69 +702,149 @@ class _AutoFitRow extends StatelessWidget {
   final bool isHighlighted;
   final String? badgeText;
   final Color? badgeColor;
+  final bool isHidden;
+  final String? hiddenLabel;
+  final Key? toggleKey;
+  final String? toggleTooltip;
+  final VoidCallback? onToggleVisibility;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final effectiveBadgeColor = badgeColor ?? AppTheme.sakuraPrimary;
 
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: isHighlighted
-            ? const EdgeInsets.symmetric(horizontal: 14, vertical: 4)
-            : const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-        decoration: isHighlighted
-            ? BoxDecoration(
-                color: effectiveBadgeColor.withValues(alpha: 0.12),
+    final contentChild = isHidden
+        ? Center(
+            child: Material(
+              color: AppTheme.surface,
+              borderRadius: BorderRadius.circular(10),
+              child: InkWell(
+                key: toggleKey,
+                onTap: onToggleVisibility,
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: effectiveBadgeColor.withValues(alpha: 0.65),
-                  width: 1.5,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: AppTheme.surfaceBorder,
+                      width: 1,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.visibility_off_rounded,
+                        size: 18,
+                        color: AppTheme.textMuted,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        hiddenLabel ?? 'Ukryte',
+                        style: const TextStyle(
+                          color: AppTheme.textMuted,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              )
-            : null,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (badgeText != null) ...[
-              Row(
+              ),
+            ),
+          )
+        : GestureDetector(
+            onTap: onTap,
+            behavior: HitTestBehavior.opaque,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              padding: isHighlighted
+                  ? const EdgeInsets.symmetric(horizontal: 14, vertical: 4)
+                  : const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: isHighlighted
+                  ? BoxDecoration(
+                      color: effectiveBadgeColor.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: effectiveBadgeColor.withValues(alpha: 0.65),
+                        width: 1.5,
+                      ),
+                    )
+                  : null,
+              child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    Icons.volume_up_rounded,
-                    size: 14,
-                    color: effectiveBadgeColor,
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    badgeText!,
-                    style: TextStyle(
-                      color: effectiveBadgeColor,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.3,
+                  if (badgeText != null) ...[
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.volume_up_rounded,
+                          size: 14,
+                          color: effectiveBadgeColor,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          badgeText!,
+                          style: TextStyle(
+                            color: effectiveBadgeColor,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 0.3,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                  ],
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.center,
+                    child: Text(
+                      text,
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      style: style,
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 2),
-            ],
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.center,
-              child: Text(
-                text,
-                textAlign: TextAlign.center,
-                maxLines: 1,
-                style: style,
-              ),
             ),
-          ],
+          );
+
+    if (onToggleVisibility == null || isHidden) {
+      return contentChild;
+    }
+
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 40),
+          child: contentChild,
         ),
-      ),
+        Positioned(
+          right: 0,
+          child: IconButton(
+            key: toggleKey,
+            icon: Icon(
+              Icons.visibility_outlined,
+              size: 19,
+              color: AppTheme.textMuted.withValues(alpha: 0.65),
+            ),
+            tooltip: toggleTooltip ?? 'Ukryj',
+            splashRadius: 18,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            onPressed: onToggleVisibility,
+          ),
+        ),
+      ],
     );
   }
 }

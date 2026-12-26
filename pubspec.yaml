@@ -2,7 +2,7 @@ name: language_islands_app
 description: "A new Flutter project."
 publish_to: 'none'
 
-version: 2.1.1+8
+version: 2.2.1+9
 
 environment:
   sdk: ^3.13.3
