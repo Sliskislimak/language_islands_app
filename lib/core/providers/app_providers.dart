@@ -1,11 +1,17 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:language_islands_app/core/config/learning_engine_config.dart';
+import 'package:language_islands_app/core/models/app_settings.dart';
+import 'package:language_islands_app/core/models/local_api_keys.dart';
 import 'package:language_islands_app/core/services/ai_coach/ai_coach_service.dart';
 import 'package:language_islands_app/core/services/audio_playback_service.dart';
 import 'package:language_islands_app/core/services/azure_tts_service.dart';
 import 'package:language_islands_app/core/services/daily_plan/daily_plan_engine.dart';
+import 'package:language_islands_app/core/services/entitlements/feature_access_policy.dart';
 import 'package:language_islands_app/core/services/learning_engine/fsrs_review_service.dart';
 import 'package:language_islands_app/core/services/learning_engine/learning_engine_migration_service.dart';
+import 'package:language_islands_app/core/services/media/media_processing_backend.dart';
+import 'package:language_islands_app/core/services/media/offline_noop_media_backend.dart';
+import 'package:language_islands_app/core/services/media/self_hosted_media_backend.dart';
 import 'package:language_islands_app/core/services/oracle/oracle_island_service.dart';
 import 'package:language_islands_app/core/services/pip_service.dart';
 import 'package:language_islands_app/data/repositories/accent_idol_repository.dart';
@@ -16,6 +22,7 @@ import 'package:language_islands_app/data/repositories/daily_plan_override_repos
 import 'package:language_islands_app/data/repositories/fsrs_state_repository.dart';
 import 'package:language_islands_app/data/repositories/kanji_repository.dart';
 import 'package:language_islands_app/data/repositories/language_settings_repository.dart';
+import 'package:language_islands_app/data/repositories/native_vault_repository.dart';
 import 'package:language_islands_app/data/repositories/plan_feedback_repository.dart';
 import 'package:language_islands_app/data/repositories/rating_history_repository.dart';
 import 'package:language_islands_app/data/repositories/remote_database_repository.dart';
@@ -23,6 +30,7 @@ import 'package:language_islands_app/data/repositories/roadmap_state_repository.
 import 'package:language_islands_app/data/repositories/schedule_repository.dart';
 import 'package:language_islands_app/data/repositories/session_log_repository.dart';
 import 'package:language_islands_app/data/repositories/user_metrics_repository.dart';
+import 'package:language_islands_app/features/settings/providers/app_settings_controller.dart';
 
 final learningEngineConfigProvider = Provider<LearningEngineConfig>((ref) {
   return const LearningEngineConfig();
@@ -146,4 +154,37 @@ final dailyPlanEngineProvider = Provider<DailyPlanEngine>((ref) {
 final dailyPlanOverrideRepositoryProvider =
     Provider<DailyPlanOverrideRepository>((ref) {
   return DailyPlanOverrideRepository();
+});
+
+final nativeVaultRepositoryProvider = Provider<NativeVaultRepository>((ref) {
+  return NativeVaultRepository();
+});
+
+final featureAccessPolicyProvider = Provider<FeatureAccessPolicy>((ref) {
+  final settings =
+      ref.watch(appSettingsProvider).valueOrNull ?? const AppSettings();
+  final apiKeys =
+      ref.watch(localApiKeysProvider).valueOrNull ?? const LocalApiKeys();
+  return LocalFeatureFlagEntitlements(
+    settings: settings,
+    hasSelfHostedAuthToken: apiKeys.hasOracleToken,
+  );
+});
+
+final mediaProcessingBackendProvider = Provider<MediaProcessingBackend>((ref) {
+  final policy = ref.watch(featureAccessPolicyProvider);
+  if (policy.activeBackendMode != BackendMode.selfHosted) {
+    return const OfflineNoopMediaBackend();
+  }
+  final settings =
+      ref.watch(appSettingsProvider).valueOrNull ?? const AppSettings();
+  final apiKeys =
+      ref.watch(localApiKeysProvider).valueOrNull ?? const LocalApiKeys();
+  final backend = SelfHostedMediaBackend(
+    baseUrl: settings.oracleServerUrl,
+    authToken: apiKeys.oracleAuthToken,
+    islandService: ref.read(oracleIslandServiceProvider),
+  );
+  ref.onDispose(backend.dispose);
+  return backend;
 });

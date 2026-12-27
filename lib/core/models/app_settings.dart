@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:language_islands_app/core/models/hvpt_voice_config.dart';
 import 'package:language_islands_app/core/models/tts_voice_profile.dart';
+import 'package:language_islands_app/core/services/entitlements/feature_access_policy.dart';
 
 class AppSettings {
   const AppSettings({
@@ -11,6 +12,7 @@ class AppSettings {
     this.enableDailyPlan = false,
     this.learningEngineMigrationVersion = 0,
     this.oracleServerUrl = '',
+    this.backendMode,
     this.targetVoiceProfilesByLanguage = const {},
     this.translationVoiceProfile = TtsVoiceProfile.defaultTranslation,
     this.hvptConfigByLanguage = const {},
@@ -22,9 +24,14 @@ class AppSettings {
   final bool enableDailyPlan;
   final int learningEngineMigrationVersion;
   final String oracleServerUrl;
+  final BackendMode? backendMode;
   final Map<String, TtsVoiceProfile> targetVoiceProfilesByLanguage;
   final TtsVoiceProfile translationVoiceProfile;
   final Map<String, HvptVoiceConfig> hvptConfigByLanguage;
+
+  BackendMode get effectiveBackendMode =>
+      backendMode ??
+      (enableOracleSync ? BackendMode.selfHosted : BackendMode.offlineOnly);
 
   TtsVoiceProfile targetVoiceProfileFor(String languageCode) {
     final normalized = languageCode.trim().toLowerCase();
@@ -52,6 +59,8 @@ class AppSettings {
     bool? enableDailyPlan,
     int? learningEngineMigrationVersion,
     String? oracleServerUrl,
+    BackendMode? backendMode,
+    bool clearBackendMode = false,
     Map<String, TtsVoiceProfile>? targetVoiceProfilesByLanguage,
     TtsVoiceProfile? translationVoiceProfile,
     Map<String, HvptVoiceConfig>? hvptConfigByLanguage,
@@ -64,6 +73,7 @@ class AppSettings {
       learningEngineMigrationVersion:
           learningEngineMigrationVersion ?? this.learningEngineMigrationVersion,
       oracleServerUrl: oracleServerUrl ?? this.oracleServerUrl,
+      backendMode: clearBackendMode ? null : (backendMode ?? this.backendMode),
       targetVoiceProfilesByLanguage:
           targetVoiceProfilesByLanguage ?? this.targetVoiceProfilesByLanguage,
       translationVoiceProfile:
@@ -102,6 +112,7 @@ class AppSettings {
       'enableDailyPlan': enableDailyPlan,
       'learningEngineMigrationVersion': learningEngineMigrationVersion,
       'oracleServerUrl': oracleServerUrl.trim(),
+      if (backendMode != null) 'backendMode': backendMode!.toValue(),
       'targetVoiceProfilesByLanguage': {
         for (final entry in targetVoiceProfilesByLanguage.entries)
           entry.key: entry.value.toMap(),
@@ -171,6 +182,7 @@ class AppSettings {
           : false,
       learningEngineMigrationVersion: migrationVer < 0 ? 0 : migrationVer,
       oracleServerUrl: (map['oracleServerUrl'] as String? ?? '').trim(),
+      backendMode: BackendMode.fromString(map['backendMode']?.toString()),
       targetVoiceProfilesByLanguage: profiles,
       translationVoiceProfile: translationProfile,
       hvptConfigByLanguage: hvptConfigs,

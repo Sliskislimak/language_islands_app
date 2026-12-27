@@ -1,0 +1,84 @@
+# Architektura SaaS-Ready (Ports & Adapters) i Atomowy Skarbiec Native (`native_vault.json`)
+
+Dokument opisuje fundament domenowy, abstrakcję sieciową backendu mediów, warstwę uprawnień (*Feature Entitlements*) oraz lokalny, wielopoziomowy Skarbiec Native w aplikacji `language_islands_app` (gałąź `feat/learning-engine`).
+
+## Status etapów wdrożenia
+
+| Etap | Zakres | Status |
+|---|---|---|
+| **Etap F1 — Fundament domenowy, Ports & Adapters, Entitlements, Skarbiec Native** | Kontrakt DTO (`media_backend_models.dart`), port `MediaProcessingBackend` + adaptery (`SelfHostedMediaBackend`, `OfflineNoopMediaBackend`), `FeatureAccessPolicy` + `BackendMode`, atomowe repozytorium `NativeVaultRepository` (`{Documents}/accent/native_vault.json`), providery Riverpod i testy jednostkowe. | **ZREALIZOWANY** |
+| **Etap F2 — Interfejs `Accent Lab` (Transkrypcje, Podgląd Skarbca, Cięcie na żądanie)** | Ekrany i kontrolery importu mediów, przeglądarka segmentów transkrypcji, ręczna selekcja zdań i pętli akcentowych do Skarbca oraz wyzwalanie `POST /api/transcripts/{id}/slice`. | **PLANOWANY** |
+| **Etap F3 — System awansu CEFR (*i+1 Promotion Engine*)** | Kontrolowane wybudzanie uśpionych zdań z wyższych poziomów CEFR ze Skarbca Native do aktywnych kolekcji i harmonogramu FSRS-6 na podstawie gotowości użytkownika. | **PLANOWANY** |
+
+---
+
+## 1. Architektura heksagonalna (*Ports & Adapters*) i gotowość SaaS
+
+W celu odseparowania logiki nauki języka (domeny) od konkretnej infrastruktury serwerowej (prywatnego serwera self-hosted) oraz przygotowania bezbolesnej migracji do przyszłego modelu SaaS / subskrypcji Premium zastosowano wzorzec **Architektury Heksagonalnej (*Ports & Adapters*)** (Cockburn, 2005) oraz zasadę odwrócenia zależności z *Clean Architecture* (Martin, 2017):
+
+```mermaid
+flowchart LR
+  Domain["Domena nauki i UI (Accent Lab / Skarbiec / FSRS)"]
+  PortMedia["Port: MediaProcessingBackend"]
+  PortPolicy["Port: FeatureAccessPolicy"]
+  AdapterSelf["Adapter: SelfHostedMediaBackend (/api/transcripts/* + delegacja do OracleIslandService)"]
+  AdapterOffline["Adapter: OfflineNoopMediaBackend (100% Offline-Only)"]
+  AdapterCloud["Przyszły adapter: ManagedCloudMediaBackend (SaaS Pro)"]
+  PolicyLocal["LocalFeatureFlagEntitlements (AppSettings + LocalApiKeys + Pro stub)"]
+
+  Domain --> PortMedia
+  Domain --> PortPolicy
+  PortMedia --> AdapterSelf
+  PortMedia --> AdapterOffline
+  PortMedia -.-> AdapterCloud
+  PortPolicy --> PolicyLocal
+```
+
+### 1.1 Port `MediaProcessingBackend` i neutralne DTO
+- Warstwa domenowa korzysta wyłącznie z neutralnych, niemutowalnych modeli w `lib/core/models/media_backend_models.dart` (`MediaBackendCapabilities`, `TranscriptSegment`, `RemoteTranscriptSummary`, `RemoteTranscript`, `TranscriptJobStatus`, `TranscriptSliceRequest`, `TranscriptSliceResult`, `MediaBackendException`) — bez nazw konkretnego dostawcy serwera.
+- `MediaBackendCapabilities.fromMap` zachowuje **pełną wsteczną kompatybilność**: odczytuje tablicę `"capabilities"` z nowszego endpointu `/api/islands/health`, a w przypadku starszego serwera (brak pola `"capabilities"`) bezpiecznie wnioskuje `supportsIslands = true`, `supportsTranscripts = false`, `supportsSlice = false`, `supportsCoach = (coach_enabled == true)`.
+- `SelfHostedMediaBackend` implementuje pełny kontrakt `/api/transcripts/*` (`jobs`, `list`, `fetch`, `delete`, `slice`) z kodowaniem segmentów ścieżki (`Uri.encodeComponent`), mapowaniem `404` → `MediaBackendErrorType.unsupportedCapability` oraz redakcją tokenów autoryzacji z treści wyjątków. Dla uniknięcia duplikacji logiki pobierania i zapisu plików audio deleguje `listReadyIslands()` oraz `downloadIslandOffline()` do zachowanego w pełni wstecznie kompatybilnego `OracleIslandService`.
+- `OfflineNoopMediaBackend` eliminuje konieczność rozproszonych sprawdzeń `null` w trybie `BackendMode.offlineOnly`, gwarantując deterministyczne odpowiedzi offline.
+
+### 1.2 Warstwa uprawnień `FeatureAccessPolicy` i `BackendMode`
+- `BackendMode` (`offlineOnly`, `selfHosted`, `managedCloudPro`) jest przechowywane opcjonalnie w `AppSettings` z w pełni wstecznie kompatybilnym getterem `effectiveBackendMode` (dla starszych plików `app_settings.json` bez pola `backendMode` wyprowadza `selfHosted`, gdy `enableOracleSync == true`, lub `offlineOnly` w przeciwnym razie).
+- `LocalFeatureFlagEntitlements` rozstrzyga dostępność funkcji chmurowych (`cloudTranscriptionAccess`, `cloudAudioSlicingAccess`, `cloudIslandsSyncAccess`, `cloudAiCoachAccess`) na podstawie aktywnego trybu, flag, konfiguracji URL/tokena oraz flagi subskrypcji Pro (`hasActiveProSubscription`, domyślnie `false` — przygotowanie pod StoreKit / RevenueCat).
+- `offlineNativeVaultAccess` pozostaje **zawsze dostępne** (`FeatureAccessStatus.available`) niezależnie od trybu sieciowego, utrzymując gwarancję 100% *offline-first*.
+
+---
+
+## 2. Atomowy Skarbiec Native (`native_vault.json`) i zasada *Comprehensible Input (i+1)*
+
+### 2.1 Uzasadnienie badawcze (Krashen, 1982)
+Zgodnie z hipotezą *Input Hypothesis* ($i + 1$) sformułowaną przez Krashena (1982), przyswajanie języka zachodzi najefektywniej, gdy materiał językowy wykracza nieznacznie ponad bieżący poziom kompetencji uczącego się ($i$). Autentyczne nagrania native (podcasty, wywiady, vlogi) naturalnie zawierają mieszankę struktur od poziomu `A1` aż po `B2`/`C1`.
+
+Bezpośrednie wstrzyknięcie wszystkich wyekstrahowanych zdań z całego nagrania do aktywnego harmonogramu FSRS-6 prowadziłoby do przeciążenia pamięci roboczej, wzrostu liczby błędów (*lapses*) i degradacji retencji. **Skarbiec Native (`native_vault.json`)** rozwiązuje ten problem architektonicznie:
+- przechowuje wyekstrahowane zdania (`VaultSentenceItem`) oraz pętle fonetyczne (`VaultAccentLoop`) w stanie uśpionym (`VaultItemStatus.vaulted`), **całkowicie poza harmonogramem FSRS-6**,
+- taguje każdy wpis znormalizowanym kodem języka (`languageCode`) oraz poziomem `cefrLevel` (`A1`–`B2`),
+- pozwala w kolejnych etapach (F2/F3) na selektywne wycinanie klipów audio i awansowanie wyłącznie partii dopasowanych do bieżącego poziomu $i+1$, oznaczając je jako `VaultItemStatus.activated` z referencją `activatedCollectionId`.
+
+### 2.2 Schemat i inwarianty trwałości `NativeVaultRepository`
+- **Lokalizacja:** `{Documents}/accent/native_vault.json` (ściśle lokalny plik, wykluczony z GitHub Gist Sync w `RemoteDatabaseRepository`).
+- **Serializacja i współbieżność:** wszystkie operacje I/O przechodzą przez wewnętrzną kolejkę asynchroniczną `_enqueue`, eliminując wyścigi przy współbieżnych zapisach.
+- **Zapis atomowy i odzysk awaryjny:** zapis trafia najpierw do `native_vault.json.tmp` (`flush: true`), poprzednia poprawna wersja jest przenoszona do `native_vault.json.bak`, a następnie `.tmp` jest atomowo przemianowywany na `native_vault.json`. W przypadku uszkodzenia pliku głównego (błąd I/O lub uszkodzony JSON) `loadVault()` automatycznie odzyskuje ostatni poprawny stan z `.bak`.
+- **Idempotentny import (`upsertSentences`):** deduplikacja po `vaultId` przy domyślnym `preserveActivatedState = true` gwarantuje, że ponowny import transkrypcji nie cofnie statusu `activated` ani powiązania `activatedCollectionId`.
+- **Izolacja językowa i kaskadowe czyszczenie:** zapytania `getSentences` i `countByCefrLevel` ściśle filtrują po `languageCode` (lowercase) i `cefrLevel` (uppercase), a `deleteByTranscriptId` atomowo usuwa powiązane zdania i pętle akcentowe danego źródła.
+
+---
+
+## 3. Macierz powiązań (*Traceability Matrix*)
+
+| Koncept inżynierski / badawczy | Pliki i klasy w `lib/` | Testy w `test/` |
+|---|---|---|
+| **Architektura heksagonalna — Port & Adaptery backendu mediów** (Cockburn, 2005; Martin, 2017) | `lib/core/models/media_backend_models.dart` (`MediaBackendCapabilities`, `TranscriptSegment`, `RemoteTranscriptSummary`, `RemoteTranscript`, `TranscriptJobStatus`, `TranscriptSliceRequest`, `TranscriptSliceResult`, `MediaBackendException`), `lib/core/services/media/media_processing_backend.dart` (`MediaProcessingBackend`), `lib/core/services/media/self_hosted_media_backend.dart` (`SelfHostedMediaBackend`), `lib/core/services/media/offline_noop_media_backend.dart` (`OfflineNoopMediaBackend`), `lib/core/providers/app_providers.dart` (`mediaProcessingBackendProvider`) | `test/native_vault_and_media_backend_test.dart` (grupa `MediaProcessingBackend`: capabilities modern + legacy, 401 bez wycieku tokena, 404 → `unsupportedCapability`, pełny cykl `/api/transcripts/*`, `OfflineNoopMediaBackend`) |
+| **Gotowość SaaS i separacja polityki uprawnień (*Entitlements*)** (Martin, 2017) | `lib/core/services/entitlements/feature_access_policy.dart` (`BackendMode`, `FeatureAccessStatus`, `FeatureAccessDecision`, `FeatureAccessPolicy`, `LocalFeatureFlagEntitlements`), `lib/core/models/app_settings.dart` (`backendMode`, `effectiveBackendMode`), `lib/core/providers/app_providers.dart` (`featureAccessPolicyProvider`) | `test/native_vault_and_media_backend_test.dart` (grupa `FeatureAccessPolicy & AppSettings`: `offlineOnly`, `selfHosted`, `managedCloudPro`, wsteczna kompatybilność `AppSettings`) |
+| **Comprehensible Input ($i+1$) — Wielopoziomowy uśpiony Skarbiec Native** (Krashen, 1982) | `lib/core/models/native_vault_models.dart` (`VaultItemStatus`, `VaultSentenceItem`, `VaultAccentLoop`, `NativeVaultData`), `lib/data/repositories/native_vault_repository.dart` (`NativeVaultRepository`), `lib/core/providers/app_providers.dart` (`nativeVaultRepositoryProvider`) | `test/native_vault_and_media_backend_test.dart` (grupa `NativeVaultRepository`: zapis atomowy i odzysk z `.bak`, współbieżność `_enqueue`, deduplikacja z zachowaniem `activated`, izolacja `languageCode` / `cefrLevel`, `countByCefrLevel`, `archiveSentences`, `deleteByTranscriptId`) |
+| **Prywatność i izolacja od GitHub Gist Sync** | `lib/data/repositories/native_vault_repository.dart` (`{Documents}/accent/native_vault.json`), `lib/data/repositories/remote_database_repository.dart` (eksport wyłącznie `SentenceCollection`) | `test/native_vault_and_media_backend_test.dart` (grupa `GitHub Gist Sync Isolation`: weryfikacja braku `native_vault.json` i jego treści w payloadzie PATCH Gist) |
+
+---
+
+## 4. Bibliografia (*References*)
+
+1. Cockburn, A. (2005). *Hexagonal architecture (Ports and Adapters)*. https://alistair.cockburn.us/hexagonal-architecture/
+2. Martin, R. C. (2017). *Clean Architecture: A Craftsman's Guide to Software Structure and Design*. Prentice Hall. ISBN: 978-0-13-449416-6.
+3. Krashen, S. D. (1982). *Principles and Practice in Second Language Acquisition*. Pergamon Press. ISBN: 978-0-08-028628-0. https://www.sdkrashen.com/content/books/principles_and_practice.pdf
