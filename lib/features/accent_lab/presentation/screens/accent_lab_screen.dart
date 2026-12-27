@@ -11,6 +11,7 @@ import 'package:language_islands_app/core/models/app_language.dart';
 import 'package:language_islands_app/core/providers/app_providers.dart';
 import 'package:language_islands_app/core/services/native_audio_picker_service.dart';
 import 'package:language_islands_app/core/theme/app_theme.dart';
+import 'package:language_islands_app/features/accent_lab/presentation/widgets/native_vault_tab.dart';
 import 'package:language_islands_app/features/accent_lab/providers/accent_idols_controller.dart';
 import 'package:language_islands_app/features/accent_lab/providers/accent_looper_controller.dart';
 import 'package:language_islands_app/features/collections/providers/language_settings_controller.dart';
@@ -52,7 +53,7 @@ class _AccentLabScreenState extends ConsumerState<AccentLabScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 3, vsync: this);
     _looper = ref.read(accentLooperControllerProvider.notifier);
 
     if (widget.initialClipRelativePath != null &&
@@ -156,8 +157,9 @@ class _AccentLabScreenState extends ConsumerState<AccentLabScreen>
           unselectedLabelColor: AppTheme.textMuted,
           dividerColor: AppTheme.surfaceBorder,
           tabs: const [
-            Tab(text: 'Looper A–B i Lustro'),
-            Tab(text: 'Idole (Plemię)'),
+            Tab(text: 'Looper A–B'),
+            Tab(text: 'Idole'),
+            Tab(text: 'Skarbiec'),
           ],
         ),
       ),
@@ -175,6 +177,15 @@ class _AccentLabScreenState extends ConsumerState<AccentLabScreen>
             _buildIdolsTab(
               context: context,
               idolsAsync: idolsAsync,
+            ),
+            NativeVaultTab(
+              activeLanguageCode: activeLang,
+              userBlindSpots: activeIdol?.blindSpots ?? const [],
+              hasLoadedLooperClip: looperState.hasClip,
+              onApplyLoopToLooper: (startMs, endMs) {
+                _looper.setRange(startMs, endMs);
+                _tabController.animateTo(0);
+              },
             ),
           ],
         ),

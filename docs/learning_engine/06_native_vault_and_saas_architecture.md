@@ -7,7 +7,7 @@ Dokument opisuje fundament domenowy, abstrakcję sieciową backendu mediów, war
 | Etap | Zakres | Status |
 |---|---|---|
 | **Etap F1 — Fundament domenowy, Ports & Adapters, Entitlements, Skarbiec Native** | Kontrakt DTO (`media_backend_models.dart`), port `MediaProcessingBackend` + adaptery (`SelfHostedMediaBackend`, `OfflineNoopMediaBackend`), `FeatureAccessPolicy` + `BackendMode`, atomowe repozytorium `NativeVaultRepository` (`{Documents}/accent/native_vault.json`), providery Riverpod i testy jednostkowe. | **ZREALIZOWANY** |
-| **Etap F2 — Interfejs `Accent Lab` (Transkrypcje, Podgląd Skarbca, Cięcie na żądanie)** | Ekrany i kontrolery importu mediów, przeglądarka segmentów transkrypcji, ręczna selekcja zdań i pętli akcentowych do Skarbca oraz wyzwalanie `POST /api/transcripts/{id}/slice`. | **PLANOWANY** |
+| **Etap F2 — Interfejs `Accent Lab` (Transkrypcje, Podgląd Skarbca, Cięcie na żądanie)** | Generator promptu 0-LLM (`TranscriptPromptBuilder`), walidator JSON (`NativeVaultImporter`), kontroler `NativeVaultController` oraz zakładka `Skarbiec` (`NativeVaultTab`) w `AccentLabScreen` z obsługą wyboru CEFR (`A1`–`B2`), pętli akcentowych i cięcia on-demand (`requestSlice` → `downloadIslandOffline` → `markActivated`). | **ZREALIZOWANY** |
 | **Etap F3 — System awansu CEFR (*i+1 Promotion Engine*)** | Kontrolowane wybudzanie uśpionych zdań z wyższych poziomów CEFR ze Skarbca Native do aktywnych kolekcji i harmonogramu FSRS-6 na podstawie gotowości użytkownika. | **PLANOWANY** |
 
 ---
@@ -66,7 +66,17 @@ Bezpośrednie wstrzyknięcie wszystkich wyekstrahowanych zdań z całego nagrani
 
 ---
 
-## 3. Macierz powiązań (*Traceability Matrix*)
+## 3. Deterministyczny przepływ 0-LLM i cięcie audio na żądanie (Etap F2)
+
+W Etapie F2 wdrożono pełny, pozbawiony ukrytych kosztów API przepływ pracy dla materiałów native:
+
+1. **Generator promptu wielopoziomowego (`TranscriptPromptBuilder`):** deterministycznie (0 tokenów API) składa ponumerowaną transkrypcję `[#n] [startMs-endMs] tekst`, reguły fonetyczne dopasowane do języka (`ru`: `ё`, akcent WIELKIMI literami, akanie/ikanie i ubezdźwięcznienia; `ja`: kana/romaji), opcjonalne ślepe punkty aktywnego idola (`userBlindSpots`) oraz rygorystyczny zakaz wymyślania timestampów wraz ze schematem `native_vault_v1`.
+2. **Ścisły importer i walidator (`NativeVaultImporter`):** parsuje czysty JSON oraz bloki markdown ````json ... ````, rozdziela zdania na `A1`–`B2` i `accentLoops`, odrzuca pojedyncze wpisy z niepoprawnym zakresem czasu (`startMs < 0`, `endMs <= startMs`, przekroczenie długości nagrania) bez przerywania importu poprawnych pozycji oraz generuje deterministyczne `vaultId` / `loopId`.
+3. **Korzyść pamięciowa i ekonomiczna (Mobile Storage + $i+1$):** ciężkie nagrania źródłowe (podcasty/wywiady) nie są przechowywane w pamięci iPhone'a; na urządzenie trafiają dopiero wybrane przez użytkownika krótkie klipy wycięte na żądanie (`requestSlice` → `downloadIslandOffline` → `CollectionsController.saveCollection` → `NativeVaultRepository.markActivated`). Poziomy wyższe niż bieżące $i+1$ pozostają uśpione w lekkim pliku JSON (`native_vault.json`), a cały przepływ importu i przeglądania Skarbca działa w 100% offline.
+
+---
+
+## 4. Macierz powiązań (*Traceability Matrix*)
 
 | Koncept inżynierski / badawczy | Pliki i klasy w `lib/` | Testy w `test/` |
 |---|---|---|
@@ -74,11 +84,15 @@ Bezpośrednie wstrzyknięcie wszystkich wyekstrahowanych zdań z całego nagrani
 | **Gotowość SaaS i separacja polityki uprawnień (*Entitlements*)** (Martin, 2017) | `lib/core/services/entitlements/feature_access_policy.dart` (`BackendMode`, `FeatureAccessStatus`, `FeatureAccessDecision`, `FeatureAccessPolicy`, `LocalFeatureFlagEntitlements`), `lib/core/models/app_settings.dart` (`backendMode`, `effectiveBackendMode`), `lib/core/providers/app_providers.dart` (`featureAccessPolicyProvider`) | `test/native_vault_and_media_backend_test.dart` (grupa `FeatureAccessPolicy & AppSettings`: `offlineOnly`, `selfHosted`, `managedCloudPro`, wsteczna kompatybilność `AppSettings`) |
 | **Comprehensible Input ($i+1$) — Wielopoziomowy uśpiony Skarbiec Native** (Krashen, 1982) | `lib/core/models/native_vault_models.dart` (`VaultItemStatus`, `VaultSentenceItem`, `VaultAccentLoop`, `NativeVaultData`), `lib/data/repositories/native_vault_repository.dart` (`NativeVaultRepository`), `lib/core/providers/app_providers.dart` (`nativeVaultRepositoryProvider`) | `test/native_vault_and_media_backend_test.dart` (grupa `NativeVaultRepository`: zapis atomowy i odzysk z `.bak`, współbieżność `_enqueue`, deduplikacja z zachowaniem `activated`, izolacja `languageCode` / `cefrLevel`, `countByCefrLevel`, `archiveSentences`, `deleteByTranscriptId`) |
 | **Prywatność i izolacja od GitHub Gist Sync** | `lib/data/repositories/native_vault_repository.dart` (`{Documents}/accent/native_vault.json`), `lib/data/repositories/remote_database_repository.dart` (eksport wyłącznie `SentenceCollection`) | `test/native_vault_and_media_backend_test.dart` (grupa `GitHub Gist Sync Isolation`: weryfikacja braku `native_vault.json` i jego treści w payloadzie PATCH Gist) |
+| **Deterministyczny generator promptu 0-LLM i ścisły walidator `native_vault_v1`** (Krashen, 1982; Thomson, 2018) | `lib/core/services/accent/transcript_prompt_builder.dart` (`TranscriptPromptBuilder`), `lib/core/services/accent/native_vault_importer.dart` (`NativeVaultImporter`, `NativeVaultImportResult`) | `test/transcript_prompt_and_vault_ui_test.dart` (grupy `TranscriptPromptBuilder`, `NativeVaultImporter`: segmenty `[#n]`, reguły RU, markdown JSON, odrzucanie błędnych timestampów, `FormatException`) |
+| **Orkiestracja Skarbca, cięcie on-demand i UI w `Accent Lab` (SDT / Offline-First)** (Cockburn, 2005; Ryan & Deci, 2000) | `lib/features/accent_lab/providers/native_vault_controller.dart` (`NativeVaultController`, `NativeVaultState`), `lib/features/accent_lab/presentation/widgets/native_vault_tab.dart` (`NativeVaultTab`), `lib/features/accent_lab/presentation/screens/accent_lab_screen.dart` (zakładka `Skarbiec`) | `test/transcript_prompt_and_vault_ui_test.dart` (grupy `NativeVaultController`, `NativeVaultTab & AccentLabScreen`: przepływ `import` → `slice` → `download` → `markActivated`, tryb `offlineOnly`, brak overflow na `375x812`) |
 
 ---
 
-## 4. Bibliografia (*References*)
+## 5. Bibliografia (*References*)
 
 1. Cockburn, A. (2005). *Hexagonal architecture (Ports and Adapters)*. https://alistair.cockburn.us/hexagonal-architecture/
 2. Martin, R. C. (2017). *Clean Architecture: A Craftsman's Guide to Software Structure and Design*. Prentice Hall. ISBN: 978-0-13-449416-6.
 3. Krashen, S. D. (1982). *Principles and Practice in Second Language Acquisition*. Pergamon Press. ISBN: 978-0-08-028628-0. https://www.sdkrashen.com/content/books/principles_and_practice.pdf
+4. Thomson, R. I. (2018). *High Variability [Pronunciation] Training (HVPT): A Proven Technique About Which Every Language Teacher and Learner Ought to Know*. Journal of Second Language Pronunciation, 4(2), 208-231. DOI: `10.1075/jslp.17038.tho` https://benjamins.com/catalog/jslp.17038.tho
+5. Ryan, R. M., & Deci, E. L. (2000). *Self-Determination Theory and the Facilitation of Intrinsic Motivation, Social Development, and Well-Being*. American Psychologist, 55(1), 68-78. DOI: `10.1037/0003-066X.55.1.68` https://pubmed.ncbi.nlm.nih.gov/11392867/
