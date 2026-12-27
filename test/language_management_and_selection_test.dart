@@ -108,15 +108,24 @@ void main() {
       // Voice button in AppBar
       expect(find.byTooltip('Głos lektora tłumaczenia'), findsWidgets);
 
-      // Open 3-dots popup menu
-      await tester.tap(find.byTooltip('Więcej opcji'));
+      // Open 3-dots bottom sheet menu
+      await tester.tap(find.byTooltip('Menu'));
       await tester.pumpAndSettle();
 
-      // Voice option under 3 dots menu
-      expect(find.text('Głos lektora tłumaczenia'), findsOneWidget);
+      // Daily/content items are immediately visible
       expect(find.text('Import JSON'), findsOneWidget);
+      // Voice option is inside the collapsed advanced section
+      expect(find.text('Głos lektora tłumaczenia'), findsNothing);
 
-      // Tap voice option under 3 dots
+      // Expand advanced section
+      await tester.tap(find.byKey(const ValueKey('menu_advanced_toggle')));
+      await tester.pumpAndSettle();
+
+      // Voice option is now visible
+      expect(find.text('Głos lektora tłumaczenia'), findsOneWidget);
+
+      // Tap voice option under advanced section
+      await tester.ensureVisible(find.text('Głos lektora tłumaczenia'));
       await tester.tap(find.text('Głos lektora tłumaczenia'));
       await tester.pumpAndSettle();
 

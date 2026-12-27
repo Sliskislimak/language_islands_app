@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:language_islands_app/core/models/app_language.dart';
 import 'package:language_islands_app/core/models/sentence_collection.dart';
 import 'package:language_islands_app/core/theme/app_theme.dart';
-import 'package:language_islands_app/features/ai_coach/presentation/screens/ai_coach_screen.dart';
 import 'package:language_islands_app/features/collections/presentation/add_sentence_for_friend_dialog.dart';
 import 'package:language_islands_app/features/collections/presentation/edit_collection_json_dialog.dart';
 import 'package:language_islands_app/features/collections/presentation/import_collection_dialog.dart';
@@ -14,6 +13,7 @@ import 'package:language_islands_app/features/collections/presentation/prefetch_
 import 'package:language_islands_app/features/collections/presentation/remote_sync_dialog.dart';
 import 'package:language_islands_app/features/collections/presentation/select_target_language_dialog.dart';
 import 'package:language_islands_app/features/collections/presentation/select_translation_voice_dialog.dart';
+import 'package:language_islands_app/features/collections/presentation/widgets/collections_menu_sheet.dart';
 import 'package:language_islands_app/features/collections/providers/collections_controller.dart';
 import 'package:language_islands_app/features/collections/providers/language_settings_controller.dart';
 import 'package:language_islands_app/features/collections/providers/remote_sync_controller.dart';
@@ -42,7 +42,6 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
     final collectionsAsync = ref.watch(collectionsControllerProvider);
     final settings = ref.watch(appSettingsProvider).valueOrNull;
     final enableOracleSync = settings?.enableOracleSync ?? true;
-    final enableAiCoach = settings?.enableAiCoach ?? false;
     final enableDailyPlan = settings?.enableDailyPlan ?? false;
     final rawActiveLang =
         ref.watch(defaultTargetLanguageProvider).valueOrNull ?? 'ja';
@@ -91,166 +90,69 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
               color: AppTheme.textLight,
             ),
           ),
-          PopupMenuButton<_CollectionsMenuAction>(
+          IconButton(
             key: const ValueKey('appbar_more_menu_button'),
-            tooltip: 'Więcej opcji',
+            tooltip: 'Menu',
             icon: const Icon(Icons.more_vert_rounded),
-            color: AppTheme.surfaceElevated,
-            onSelected: (action) {
-              switch (action) {
-                case _CollectionsMenuAction.addSentenceForFriend:
-                  showAddSentenceForFriendDialog(context);
-                case _CollectionsMenuAction.targetLanguage:
-                  showSelectTargetLanguageDialog(context);
-                case _CollectionsMenuAction.translationVoice:
-                  showSelectTranslationVoiceDialog(context);
-                case _CollectionsMenuAction.oracleIslands:
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const OracleIslandsScreen(),
-                    ),
-                  );
-                case _CollectionsMenuAction.aiCoach:
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const AiCoachScreen(),
-                    ),
-                  );
-                case _CollectionsMenuAction.remoteSync:
-                  showRemoteSyncDialog(context);
-                case _CollectionsMenuAction.studyPlans:
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const StudyPlansScreen(),
-                    ),
-                  );
-                case _CollectionsMenuAction.importJson:
-                  _openImportDialog(context, ref);
-                case _CollectionsMenuAction.dailyHistory:
+            onPressed: () {
+              showCollectionsMenuSheet(
+                context,
+                enableOracleSync: enableOracleSync,
+                onOpenDailyHistory: () {
                   Navigator.of(context).push(
                     MaterialPageRoute<void>(
                       builder: (_) => const DailyHistoryScreen(),
                     ),
                   );
-                case _CollectionsMenuAction.metrics:
+                },
+                onOpenMetrics: () {
                   Navigator.of(context).push(
                     MaterialPageRoute<void>(
                       builder: (_) => const MetricsScreen(),
                     ),
                   );
-                case _CollectionsMenuAction.philosophy:
+                },
+                onOpenStudyPlans: () {
                   Navigator.of(context).push(
                     MaterialPageRoute<void>(
-                      builder: (_) => const PhilosophyScreen(),
+                      builder: (_) => const StudyPlansScreen(),
                     ),
                   );
-                case _CollectionsMenuAction.languageManagement:
-                  showLanguageManagementDialog(context);
-                case _CollectionsMenuAction.settings:
+                },
+                onImportJson: () => _openImportDialog(context, ref),
+                onOpenOracleIslands: enableOracleSync
+                    ? () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const OracleIslandsScreen(),
+                          ),
+                        );
+                      }
+                    : null,
+                onAddSentenceForFriend: () =>
+                    showAddSentenceForFriendDialog(context),
+                onOpenSettings: () {
                   Navigator.of(context).push(
                     MaterialPageRoute<void>(
                       builder: (_) => const SettingsScreen(),
                     ),
                   );
-              }
+                },
+                onSelectTargetLanguage: () =>
+                    showSelectTargetLanguageDialog(context),
+                onOpenRemoteSync: () => showRemoteSyncDialog(context),
+                onSelectTranslationVoice: () =>
+                    showSelectTranslationVoiceDialog(context),
+                onManageLanguages: () => showLanguageManagementDialog(context),
+                onOpenPhilosophy: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const PhilosophyScreen(),
+                    ),
+                  );
+                },
+              );
             },
-            itemBuilder: (context) => [
-              const PopupMenuItem(
-                value: _CollectionsMenuAction.addSentenceForFriend,
-                child: _PopupMenuRow(
-                  icon: Icons.send_rounded,
-                  label: 'Dla Koharu / Wyślij zwrot',
-                ),
-              ),
-              const PopupMenuItem(
-                value: _CollectionsMenuAction.targetLanguage,
-                child: _PopupMenuRow(
-                  icon: Icons.school_rounded,
-                  label: 'Język nauki (docelowy)',
-                ),
-              ),
-              const PopupMenuItem(
-                value: _CollectionsMenuAction.translationVoice,
-                child: _PopupMenuRow(
-                  icon: Icons.record_voice_over_rounded,
-                  label: 'Głos lektora tłumaczenia',
-                ),
-              ),
-              if (enableOracleSync)
-                const PopupMenuItem(
-                  value: _CollectionsMenuAction.oracleIslands,
-                  child: _PopupMenuRow(
-                    icon: Icons.cloud_download_rounded,
-                    label: 'Wyspy z Serwera (Oracle Cloud)',
-                    color: AppTheme.greenMatcha,
-                  ),
-                ),
-              if (enableAiCoach)
-                const PopupMenuItem(
-                  value: _CollectionsMenuAction.aiCoach,
-                  child: _PopupMenuRow(
-                    icon: Icons.analytics_rounded,
-                    label: 'AI Coach (Raporty i Plan)',
-                    color: AppTheme.sakuraPrimary,
-                  ),
-                ),
-              const PopupMenuItem(
-                value: _CollectionsMenuAction.remoteSync,
-                child: _PopupMenuRow(
-                  icon: Icons.cloud_sync_rounded,
-                  label: 'Zdalna baza zdań / Synchronizacja',
-                ),
-              ),
-              const PopupMenuItem(
-                value: _CollectionsMenuAction.studyPlans,
-                child: _PopupMenuRow(
-                  icon: Icons.calendar_today_rounded,
-                  label: 'Twój Plan i Harmonogram Dnia',
-                ),
-              ),
-              const PopupMenuItem(
-                value: _CollectionsMenuAction.importJson,
-                child: _PopupMenuRow(
-                  icon: Icons.upload_file_outlined,
-                  label: 'Import JSON',
-                ),
-              ),
-              const PopupMenuItem(
-                value: _CollectionsMenuAction.dailyHistory,
-                child: _PopupMenuRow(
-                  icon: Icons.auto_stories_rounded,
-                  label: 'Historia i Dziennik Dnia',
-                ),
-              ),
-              const PopupMenuItem(
-                value: _CollectionsMenuAction.metrics,
-                child: _PopupMenuRow(
-                  icon: Icons.insights_rounded,
-                  label: 'Biegłość i statystyki',
-                ),
-              ),
-              const PopupMenuItem(
-                value: _CollectionsMenuAction.philosophy,
-                child: _PopupMenuRow(
-                  icon: Icons.menu_book_rounded,
-                  label: 'Filozofia Metody',
-                ),
-              ),
-              const PopupMenuItem(
-                value: _CollectionsMenuAction.languageManagement,
-                child: _PopupMenuRow(
-                  icon: Icons.language_rounded,
-                  label: 'Odblokowane języki',
-                ),
-              ),
-              const PopupMenuItem(
-                value: _CollectionsMenuAction.settings,
-                child: _PopupMenuRow(
-                  icon: Icons.settings_rounded,
-                  label: 'Ustawienia',
-                ),
-              ),
-            ],
           ),
         ],
       ),
@@ -981,22 +883,6 @@ class _MessagePanel extends StatelessWidget {
       ),
     );
   }
-}
-
-enum _CollectionsMenuAction {
-  addSentenceForFriend,
-  targetLanguage,
-  translationVoice,
-  oracleIslands,
-  aiCoach,
-  remoteSync,
-  studyPlans,
-  importJson,
-  dailyHistory,
-  metrics,
-  philosophy,
-  languageManagement,
-  settings,
 }
 
 enum _CollectionTileAction {
