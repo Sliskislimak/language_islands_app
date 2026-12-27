@@ -237,6 +237,45 @@ class NativeVaultRepository {
     });
   }
 
+  Future<NativeVaultData> dismissLevelUpPrompt({
+    required String languageCode,
+    required String targetCefrLevel,
+  }) {
+    final key = NativeVaultData.levelUpKey(languageCode, targetCefrLevel);
+    return _enqueue(() async {
+      final current = await _loadUnlocked();
+      if (current.dismissedLevelUpKeys.contains(key)) return current;
+      final nextKeys = Set<String>.from(current.dismissedLevelUpKeys)..add(key);
+      final next = current.copyWith(
+        dismissedLevelUpKeys: Set<String>.unmodifiable(nextKeys),
+        updatedAtUtc: DateTime.now().toUtc(),
+      );
+      await _writeUnlocked(next);
+      _cache = next;
+      return next;
+    });
+  }
+
+  Future<NativeVaultData> resetLevelUpDismissal({
+    required String languageCode,
+    required String targetCefrLevel,
+  }) {
+    final key = NativeVaultData.levelUpKey(languageCode, targetCefrLevel);
+    return _enqueue(() async {
+      final current = await _loadUnlocked();
+      if (!current.dismissedLevelUpKeys.contains(key)) return current;
+      final nextKeys = Set<String>.from(current.dismissedLevelUpKeys)
+        ..remove(key);
+      final next = current.copyWith(
+        dismissedLevelUpKeys: Set<String>.unmodifiable(nextKeys),
+        updatedAtUtc: DateTime.now().toUtc(),
+      );
+      await _writeUnlocked(next);
+      _cache = next;
+      return next;
+    });
+  }
+
   Future<NativeVaultData> _loadUnlocked() async {
     if (_cache != null) return _cache!;
     final file = await _vaultFile();

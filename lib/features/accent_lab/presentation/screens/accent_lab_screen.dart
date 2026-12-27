@@ -26,6 +26,7 @@ class AccentLabScreen extends ConsumerStatefulWidget {
     this.initialEndMs,
     this.initialSpeed,
     this.initialLanguageCode,
+    this.initialTabIndex = 0,
   });
 
   final String? initialClipRelativePath;
@@ -34,6 +35,7 @@ class AccentLabScreen extends ConsumerStatefulWidget {
   final int? initialEndMs;
   final double? initialSpeed;
   final String? initialLanguageCode;
+  final int initialTabIndex;
 
   @override
   ConsumerState<AccentLabScreen> createState() => _AccentLabScreenState();
@@ -53,7 +55,11 @@ class _AccentLabScreenState extends ConsumerState<AccentLabScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(
+      length: 3,
+      initialIndex: widget.initialTabIndex.clamp(0, 2),
+      vsync: this,
+    );
     _looper = ref.read(accentLooperControllerProvider.notifier);
 
     if (widget.initialClipRelativePath != null &&

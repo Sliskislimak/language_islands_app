@@ -313,18 +313,24 @@ class NativeVaultData {
     this.schemaVersion = 1,
     this.sentences = const [],
     this.accentLoops = const [],
+    this.dismissedLevelUpKeys = const {},
     this.updatedAtUtc,
   });
+
+  static String levelUpKey(String languageCode, String targetCefrLevel) =>
+      '${languageCode.trim().toLowerCase()}:${targetCefrLevel.trim().toUpperCase()}';
 
   final int schemaVersion;
   final List<VaultSentenceItem> sentences;
   final List<VaultAccentLoop> accentLoops;
+  final Set<String> dismissedLevelUpKeys;
   final DateTime? updatedAtUtc;
 
   NativeVaultData copyWith({
     int? schemaVersion,
     List<VaultSentenceItem>? sentences,
     List<VaultAccentLoop>? accentLoops,
+    Set<String>? dismissedLevelUpKeys,
     DateTime? updatedAtUtc,
     bool clearUpdatedAtUtc = false,
   }) {
@@ -332,16 +338,20 @@ class NativeVaultData {
       schemaVersion: schemaVersion ?? this.schemaVersion,
       sentences: sentences ?? this.sentences,
       accentLoops: accentLoops ?? this.accentLoops,
+      dismissedLevelUpKeys:
+          dismissedLevelUpKeys ?? this.dismissedLevelUpKeys,
       updatedAtUtc:
           clearUpdatedAtUtc ? null : (updatedAtUtc ?? this.updatedAtUtc),
     );
   }
 
   Map<String, dynamic> toMap() {
+    final sortedDismissed = dismissedLevelUpKeys.toList()..sort();
     return {
       'schemaVersion': schemaVersion,
       'sentences': sentences.map((s) => s.toMap()).toList(),
       'accentLoops': accentLoops.map((l) => l.toMap()).toList(),
+      if (sortedDismissed.isNotEmpty) 'dismissedLevelUpKeys': sortedDismissed,
       if (updatedAtUtc != null)
         'updatedAtUtc': updatedAtUtc!.toUtc().toIso8601String(),
     };
@@ -376,6 +386,14 @@ class NativeVaultData {
       }
     }
 
+    final dismissedKeys = <String>{};
+    if (map['dismissedLevelUpKeys'] is List) {
+      for (final item in map['dismissedLevelUpKeys'] as List) {
+        final key = item?.toString().trim() ?? '';
+        if (key.isNotEmpty) dismissedKeys.add(key);
+      }
+    }
+
     final rawSchema = _asInt(map['schemaVersion']);
     final updatedAt = map['updatedAtUtc'] != null
         ? DateTime.tryParse(map['updatedAtUtc'].toString().trim())?.toUtc()
@@ -385,6 +403,7 @@ class NativeVaultData {
       schemaVersion: rawSchema > 0 ? rawSchema : 1,
       sentences: List<VaultSentenceItem>.unmodifiable(sentences),
       accentLoops: List<VaultAccentLoop>.unmodifiable(accentLoops),
+      dismissedLevelUpKeys: Set<String>.unmodifiable(dismissedKeys),
       updatedAtUtc: updatedAt,
     );
   }

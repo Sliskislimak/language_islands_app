@@ -14,6 +14,7 @@ import 'package:language_islands_app/features/collections/presentation/remote_sy
 import 'package:language_islands_app/features/collections/presentation/select_target_language_dialog.dart';
 import 'package:language_islands_app/features/collections/presentation/select_translation_voice_dialog.dart';
 import 'package:language_islands_app/features/collections/presentation/widgets/collections_menu_sheet.dart';
+import 'package:language_islands_app/features/collections/presentation/widgets/level_up_vault_banner.dart';
 import 'package:language_islands_app/features/collections/providers/collections_controller.dart';
 import 'package:language_islands_app/features/collections/providers/language_settings_controller.dart';
 import 'package:language_islands_app/features/collections/providers/remote_sync_controller.dart';
@@ -204,6 +205,7 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
                 NowRecommendationCard(
                   onRequestImport: () => _openImportDialog(context, ref),
                 ),
+              const LevelUpVaultBanner(),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
                 child: Align(

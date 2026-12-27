@@ -8,7 +8,7 @@ Dokument opisuje fundament domenowy, abstrakcję sieciową backendu mediów, war
 |---|---|---|
 | **Etap F1 — Fundament domenowy, Ports & Adapters, Entitlements, Skarbiec Native** | Kontrakt DTO (`media_backend_models.dart`), port `MediaProcessingBackend` + adaptery (`SelfHostedMediaBackend`, `OfflineNoopMediaBackend`), `FeatureAccessPolicy` + `BackendMode`, atomowe repozytorium `NativeVaultRepository` (`{Documents}/accent/native_vault.json`), providery Riverpod i testy jednostkowe. | **ZREALIZOWANY** |
 | **Etap F2 — Interfejs `Accent Lab` (Transkrypcje, Podgląd Skarbca, Cięcie na żądanie)** | Generator promptu 0-LLM (`TranscriptPromptBuilder`), walidator JSON (`NativeVaultImporter`), kontroler `NativeVaultController` oraz zakładka `Skarbiec` (`NativeVaultTab`) w `AccentLabScreen` z obsługą wyboru CEFR (`A1`–`B2`), pętli akcentowych i cięcia on-demand (`requestSlice` → `downloadIslandOffline` → `markActivated`). | **ZREALIZOWANY** |
-| **Etap F3 — System awansu CEFR (*i+1 Promotion Engine*)** | Kontrolowane wybudzanie uśpionych zdań z wyższych poziomów CEFR ze Skarbca Native do aktywnych kolekcji i harmonogramu FSRS-6 na podstawie gotowości użytkownika. | **PLANOWANY** |
+| **Etap F3 — System awansu CEFR (*i+1 Promotion Engine*)** | Detektor gotowości `LevelUpDetector`, 3-blokowy generator promptu 0-LLM (`LevelUpPromptBuilder`), importer dual-output `level_up_plan_v1` (`LevelUpPlanImporter`), persystencja `dismissedLevelUpKeys` w `native_vault.json`, kontroler `LevelUpController` oraz dyskretny baner SDT `LevelUpVaultBanner` w `CollectionsScreen`. | **ZREALIZOWANY** |
 
 ---
 
@@ -76,7 +76,20 @@ W Etapie F2 wdrożono pełny, pozbawiony ukrytych kosztów API przepływ pracy d
 
 ---
 
-## 4. Macierz powiązań (*Traceability Matrix*)
+## 4. System awansu CEFR, 3-blokowy prompt i ekonomika okna kontekstowego (Etap F3)
+
+W finałowym **Etapie F3** domknięto pętlę *Comprehensible Input ($i+1$)* (Krashen, 1982) z poszanowaniem pełnej autonomii uczącego się (Ryan & Deci, 2000; Deci, Koestner & Ryan, 1999):
+
+1. **Deterministyczny detektor gotowości (`LevelUpDetector`):** łączy postęp 12-etapowej roadmapy (`Etapy 5–8 → A2`, `9–11 → B1`, `12 → B2`) oraz rzeczywiste progi `LevelCalculator` (`comprehension`/`speaking`) z obecnością uśpionych zdań (`VaultItemStatus.vaulted`) w `native_vault.json`. Brak uśpionych zdań lub wcześniejsze odrzucenie klucza `"$lang:$cefr"` (`dismissedLevelUpKeys`) gwarantują brak zbędnych powiadomień.
+2. **Ekonomika okna kontekstowego — 3-blokowy `LevelUpPromptBuilder`:**
+   - **BLOK 1 (kompaktowy profil):** zamiast wklejać setki opanowanych zdań, przekazuje wyłącznie listę tytułów/tagów wysp, maks. 5 próbek opanowanych (sufit trudności) i maks. 8 próbek opornych/z regresją — minimalizując zużycie tokenów i kierując nowe zdania na słabe punkty.
+   - **BLOK 2 (limit 60 linii ze Skarbca):** zwarty format `[vaultId] targetText — (sourceLabel / topicTag)` z twardym bezpiecznikiem `maxVaultItemsInBatch = 60` i informacją o kolejnej partii, co eliminuje duplikowanie istniejących zdań native.
+   - **BLOK 3 (kontrakt dual-output `level_up_plan_v1`):** rozdziela wynik na `vaultPackages` (wyłącznie istniejące `vaultId` do cięcia na serwerze) oraz `ttsCollections` (nowe wyspy TTS wyłącznie na luki tematyczne, zapisywane w 100% offline).
+3. **Nienachalny baner SDT (`LevelUpVaultBanner`):** ciemny kontener w stylu terminala (`AppTheme.surface`, zero konfetti/odznak/wymuszania) z 4 równorzędnymi akcjami (`Kopiuj prompt`, `Wklej plan`, `Otwórz Skarbiec`, `Później`).
+
+---
+
+## 5. Macierz powiązań (*Traceability Matrix*)
 
 | Koncept inżynierski / badawczy | Pliki i klasy w `lib/` | Testy w `test/` |
 |---|---|---|
@@ -86,13 +99,15 @@ W Etapie F2 wdrożono pełny, pozbawiony ukrytych kosztów API przepływ pracy d
 | **Prywatność i izolacja od GitHub Gist Sync** | `lib/data/repositories/native_vault_repository.dart` (`{Documents}/accent/native_vault.json`), `lib/data/repositories/remote_database_repository.dart` (eksport wyłącznie `SentenceCollection`) | `test/native_vault_and_media_backend_test.dart` (grupa `GitHub Gist Sync Isolation`: weryfikacja braku `native_vault.json` i jego treści w payloadzie PATCH Gist) |
 | **Deterministyczny generator promptu 0-LLM i ścisły walidator `native_vault_v1`** (Krashen, 1982; Thomson, 2018) | `lib/core/services/accent/transcript_prompt_builder.dart` (`TranscriptPromptBuilder`), `lib/core/services/accent/native_vault_importer.dart` (`NativeVaultImporter`, `NativeVaultImportResult`) | `test/transcript_prompt_and_vault_ui_test.dart` (grupy `TranscriptPromptBuilder`, `NativeVaultImporter`: segmenty `[#n]`, reguły RU, markdown JSON, odrzucanie błędnych timestampów, `FormatException`) |
 | **Orkiestracja Skarbca, cięcie on-demand i UI w `Accent Lab` (SDT / Offline-First)** (Cockburn, 2005; Ryan & Deci, 2000) | `lib/features/accent_lab/providers/native_vault_controller.dart` (`NativeVaultController`, `NativeVaultState`), `lib/features/accent_lab/presentation/widgets/native_vault_tab.dart` (`NativeVaultTab`), `lib/features/accent_lab/presentation/screens/accent_lab_screen.dart` (zakładka `Skarbiec`) | `test/transcript_prompt_and_vault_ui_test.dart` (grupy `NativeVaultController`, `NativeVaultTab & AccentLabScreen`: przepływ `import` → `slice` → `download` → `markActivated`, tryb `offlineOnly`, brak overflow na `375x812`) |
+| **System awansu CEFR ($i+1$), 3-blokowy prompt dual-output i baner SDT** (Krashen, 1982; Ryan & Deci, 2000; Deci, Koestner & Ryan, 1999) | `lib/core/models/native_vault_models.dart` (`dismissedLevelUpKeys`), `lib/data/repositories/native_vault_repository.dart` (`dismissLevelUpPrompt`, `resetLevelUpDismissal`), `lib/core/services/daily_plan/level_up_detector.dart` (`LevelUpDetector`, `LevelUpOpportunity`), `lib/core/services/accent/level_up_prompt_builder.dart` (`LevelUpPromptBuilder`, `LevelUpPromptInput`), `lib/core/services/accent/level_up_plan_importer.dart` (`LevelUpPlanImporter`, `LevelUpPlanImportResult`), `lib/features/collections/providers/level_up_controller.dart` (`levelUpOpportunityProvider`, `LevelUpController`), `lib/features/collections/presentation/widgets/level_up_vault_banner.dart` (`LevelUpVaultBanner`), `lib/features/collections/presentation/collections_screen.dart` | `test/level_up_prompt_and_banner_test.dart` (grupy `LevelUpDetector`, `LevelUpPromptBuilder`, `LevelUpPlanImporter`, `LevelUpVaultBanner`: progi etapów i metryk, `dismissedLevelUpKeys`, limit 60 linii, redakcja sekretów, dual-output offline import TTS, brak overflow na `375x812`) |
 
 ---
 
-## 5. Bibliografia (*References*)
+## 6. Bibliografia (*References*)
 
 1. Cockburn, A. (2005). *Hexagonal architecture (Ports and Adapters)*. https://alistair.cockburn.us/hexagonal-architecture/
 2. Martin, R. C. (2017). *Clean Architecture: A Craftsman's Guide to Software Structure and Design*. Prentice Hall. ISBN: 978-0-13-449416-6.
 3. Krashen, S. D. (1982). *Principles and Practice in Second Language Acquisition*. Pergamon Press. ISBN: 978-0-08-028628-0. https://www.sdkrashen.com/content/books/principles_and_practice.pdf
 4. Thomson, R. I. (2018). *High Variability [Pronunciation] Training (HVPT): A Proven Technique About Which Every Language Teacher and Learner Ought to Know*. Journal of Second Language Pronunciation, 4(2), 208-231. DOI: `10.1075/jslp.17038.tho` https://benjamins.com/catalog/jslp.17038.tho
 5. Ryan, R. M., & Deci, E. L. (2000). *Self-Determination Theory and the Facilitation of Intrinsic Motivation, Social Development, and Well-Being*. American Psychologist, 55(1), 68-78. DOI: `10.1037/0003-066X.55.1.68` https://pubmed.ncbi.nlm.nih.gov/11392867/
+6. Deci, E. L., Koestner, R., & Ryan, R. M. (1999). *A meta-analytic review of experiments examining the effects of extrinsic rewards on intrinsic motivation*. Psychological Bulletin, 125(6), 627-668. DOI: `10.1037/0033-2909.125.6.627` https://pubmed.ncbi.nlm.nih.gov/10589297/
